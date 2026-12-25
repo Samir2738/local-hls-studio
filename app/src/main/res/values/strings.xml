@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LocalHLS Studio</string>
+    <string name="notification_channel_name">Video Conversion</string>
+    <string name="notification_channel_desc">Shows live progress and controls while converting MP4 videos and packaging HLS streams.</string>
+    <string name="action_cancel">Cancel</string>
+</resources>
