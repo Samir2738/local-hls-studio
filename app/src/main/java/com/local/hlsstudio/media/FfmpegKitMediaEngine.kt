@@ -1,9 +1,9 @@
 package com.local.hlsstudio.media
 
-import com.arthenica.ffmpegkit.FFmpegKit
-import com.arthenica.ffmpegkit.FFmpegSession
-import com.arthenica.ffmpegkit.FFprobeKit
-import com.arthenica.ffmpegkit.ReturnCode
+import com.antonkarpenko.ffmpegkit.FFmpegKit
+import com.antonkarpenko.ffmpegkit.FFmpegSession
+import com.antonkarpenko.ffmpegkit.FFprobeKit
+import com.antonkarpenko.ffmpegkit.ReturnCode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -11,8 +11,9 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 /**
- * MediaEngine backed by the actively maintained community fork:
- * dev.ffmpegkit-maintained:ffmpeg-kit-min-gpl:8.1.9 (GPL-3.0, libx264, NDK r27c, 16 KB page aligned).
+ * MediaEngine backed by the actively maintained multi-ABI community fork:
+ * com.antonkarpenko:ffmpeg-kit-min-gpl:3.0.1 (GPL-3.0, libx264, FFmpeg 9.1,
+ * arm64-v8a 16 KB aligned + armeabi-v7a NEON).
  *
  * Uses executeWithArguments / executeWithArgumentsAsync instead of string shell commands so
  * filenames with spaces, quotes, parentheses, and non-ASCII characters never break parsing.

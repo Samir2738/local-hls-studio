@@ -212,7 +212,7 @@ private fun StudioHeader(cacheSizeBytes: Long) {
                 )
             }
             Text(
-                text = "Offline MP4 & ABR HLS packager • arm64-v8a",
+                text = "Offline MP4 & ABR HLS packager • ARM64 & ARMv7",
                 style = MaterialTheme.typography.bodySmall,
                 color = StudioTextSecondary,
                 modifier = Modifier.padding(top = 2.dp),

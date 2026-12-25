@@ -4,9 +4,9 @@ Offline Android app (`com.local.hlsstudio`) that converts local MP4 videos into 
 
 ## Download APK
 
-Grab the prebuilt signed `arm64-v8a` APK (`22 MB`, 16 KB page aligned, `minSdk 26`, `targetSdk 36`):
-- **[Direct Download `LocalHLS-Studio-arm64-v8a.apk`](https://github.com/Samir2738/local-hls-studio/raw/main/release/LocalHLS-Studio-arm64-v8a.apk)**
-- Or browse the file at [`release/LocalHLS-Studio-arm64-v8a.apk`](release/LocalHLS-Studio-arm64-v8a.apk)
+Grab the prebuilt signed **universal ARM** APK (`40.3 MB`, includes both `arm64-v8a` and `armeabi-v7a` NEON, 16 KB page aligned, `minSdk 26`, `targetSdk 36`):
+- **[Direct Download `LocalHLS-Studio-v1.0.1-universal.apk`](https://github.com/Samir2738/local-hls-studio/raw/main/release/LocalHLS-Studio-v1.0.1-universal.apk)**
+- Or browse the file at [`release/LocalHLS-Studio-v1.0.1-universal.apk`](release/LocalHLS-Studio-v1.0.1-universal.apk)
 
 ## Features & Pipeline (Zero Double Encoding)
 
@@ -22,10 +22,10 @@ Grab the prebuilt signed `arm64-v8a` APK (`22 MB`, 16 KB page aligned, `minSdk 2
 
 ## FFmpeg Dependency & License Notice
 
-This project wraps FFmpeg behind `com.local.hlsstudio.media.MediaEngine` and uses the actively maintained community fork:
-- `dev.ffmpegkit-maintained:ffmpeg-kit-min-gpl:8.1.9` (NDK r27c, 16 KB aligned, `arm64-v8a` filtered)
+This project wraps FFmpeg behind `com.local.hlsstudio.media.MediaEngine` and uses the actively maintained multi-ABI community fork:
+- `com.antonkarpenko:ffmpeg-kit-min-gpl:3.0.1` (FFmpeg 9.1, `arm64-v8a` 16 KB aligned + `armeabi-v7a` NEON)
 
-Because `ffmpeg-kit-min-gpl` bundles **`libx264`** and other GPL-3.0 components, this repository and APK are provided under **GPL-3.0** terms. To plug in your own locally built `arm64-v8a` AAR instead, drop it in `app/libs/` and update the dependency block in `app/build.gradle.kts`.
+Because `ffmpeg-kit-min-gpl` bundles **`libx264`** and other GPL-3.0 components, this repository and APK are provided under **GPL-3.0** terms. To plug in your own locally built FFmpegKit AAR instead, drop it in `app/libs/` and update the dependency block in `app/build.gradle.kts`.
 
 ## Build Locally
 

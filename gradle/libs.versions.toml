@@ -6,7 +6,7 @@ lifecycle = "2.9.4"
 activityCompose = "1.11.0"
 composeBom = "2026.06.01"
 coroutines = "1.10.2"
-ffmpegKit = "8.1.9"
+ffmpegKit = "3.0.1"
 junit = "4.13.2"
 orgJson = "20240303"
 
@@ -27,8 +27,8 @@ androidx-compose-material3 = { group = "androidx.compose.material3", name = "mat
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 
-# Maintained drop-in community fork of retired com.arthenica:ffmpeg-kit-* (NDK r27c, 16 KB aligned, GPL-3.0 with libx264)
-ffmpeg-kit-min-gpl = { group = "dev.ffmpegkit-maintained", name = "ffmpeg-kit-min-gpl", version.ref = "ffmpegKit" }
+# Actively maintained FFmpegKit fork bundling BOTH arm64-v8a and armeabi-v7a (NEON), FFmpeg 9.1, GPL-3.0 (libx264), 16 KB aligned on arm64-v8a.
+ffmpeg-kit-min-gpl = { group = "com.antonkarpenko", name = "ffmpeg-kit-min-gpl", version.ref = "ffmpegKit" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
