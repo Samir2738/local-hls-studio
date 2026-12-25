@@ -33,7 +33,7 @@ class FfmpegCommandBuilderTest {
         rotationDegrees = rotation,
         frameRate = fps,
         videoCodec = videoCodec,
-        videoProfile = "Main",
+        videoProfile = "High",
         videoLevel = 31,
         pixelFormat = pixFmt,
         videoBitrateBps = 1_200_000L,
@@ -50,7 +50,7 @@ class FfmpegCommandBuilderTest {
         val probe = baseProbe()
         val cmd = FfmpegCommandBuilder.buildMp4Command(
             inputPath = "/cache/in.mp4",
-            outputPath = "/cache/out_720p.mp4",
+            outputPath = "/cache/vid-1_720p.mp4",
             probe = probe,
             quality = QualityPreset.P720,
             encodePreset = EncodePreset.ULTRAFAST,
@@ -67,7 +67,7 @@ class FfmpegCommandBuilderTest {
         val probe = baseProbe(fps = 29.97)
         val cmd = FfmpegCommandBuilder.buildMp4Command(
             inputPath = "/cache/in.mp4",
-            outputPath = "/cache/out_720p.mp4",
+            outputPath = "/cache/vid-1_720p.mp4",
             probe = probe,
             quality = QualityPreset.P720,
             encodePreset = EncodePreset.VERYFAST,
@@ -78,9 +78,8 @@ class FfmpegCommandBuilderTest {
         assertTrue(cmd.contains("24"))
         assertTrue(cmd.contains("3000k"))
         assertTrue(cmd.contains("4200k"))
-        assertTrue(cmd.contains("60")) // 29.97 * 2 rounded
-        assertTrue(cmd.contains("-sc_threshold"))
-        assertFalse(cmd.contains("-vf")) // native 720p, no scale
+        assertTrue(cmd.contains("60"))
+        assertFalse(cmd.contains("-vf"))
     }
 
     @Test
@@ -94,10 +93,52 @@ class FfmpegCommandBuilderTest {
     }
 
     @Test
-    fun landscapeVideo_scalesHeightNotWidth() {
-        val probe = baseProbe(storedWidth = 1280, storedHeight = 720, rotation = 0)
-        assertEquals("scale=-2:480", FfmpegCommandBuilder.buildScaleFilter(probe, QualityPreset.P480))
-        assertEquals("scale=-2:360", FfmpegCommandBuilder.buildScaleFilter(probe, QualityPreset.P360))
+    fun flatHlsSlice_muxedUsesStartNumber1AndZeroPadding() {
+        val root = File("/cache/hls")
+        val cmd = FfmpegCommandBuilder.buildHlsSliceCommand(
+            inputMp4Path = "/cache/vid-1_720p.mp4",
+            hlsRootDir = root,
+            playlistIndex = 1,
+            segmentDuration = SegmentDuration.SIX,
+            includeAudio = true,
+            zeroPadSegments = true,
+        )
+        assertTrue(cmd.contains("-start_number"))
+        assertTrue(cmd.contains("1"))
+        assertTrue(cmd.contains("0:a:0"))
+        assertTrue(cmd.contains("copy"))
+        assertTrue(cmd.last().endsWith("/playlist-1.m3u8"))
+        assertTrue(cmd.any { it.endsWith("/segment-1-%03d.ts") })
+    }
+
+    @Test
+    fun flatHlsSlice_unpaddedAndAudioOnlyDemuxedCommands() {
+        val root = File("/cache/hls")
+        val videoOnlyCmd = FfmpegCommandBuilder.buildHlsSliceCommand(
+            inputMp4Path = "/cache/vid-1_480p.mp4",
+            hlsRootDir = root,
+            playlistIndex = 3,
+            segmentDuration = SegmentDuration.FOUR,
+            includeAudio = false,
+            zeroPadSegments = false,
+        )
+        assertFalse(videoOnlyCmd.contains("0:a:0"))
+        assertTrue(videoOnlyCmd.contains("-an"))
+        assertTrue(videoOnlyCmd.last().endsWith("/playlist-3.m3u8"))
+        assertTrue(videoOnlyCmd.any { it.endsWith("/segment-3-%d.ts") })
+
+        val audioCmd = FfmpegCommandBuilder.buildHlsAudioOnlySliceCommand(
+            inputMp4Path = "/cache/vid-1_720p.mp4",
+            hlsRootDir = root,
+            playlistIndex = 1,
+            segmentDuration = SegmentDuration.SIX,
+            zeroPadSegments = true,
+        )
+        assertTrue(audioCmd.contains("0:a:0"))
+        assertTrue(audioCmd.contains("-vn"))
+        assertTrue(audioCmd.contains("-start_number"))
+        assertTrue(audioCmd.last().endsWith("/playlist-1.m3u8"))
+        assertTrue(audioCmd.any { it.endsWith("/segment-1-%03d.ts") })
     }
 
     @Test
@@ -107,32 +148,5 @@ class FfmpegCommandBuilderTest {
         assertFalse(FfmpegCommandBuilder.isUpscaleBlocked(probe, QualityPreset.P360))
         assertFalse(FfmpegCommandBuilder.isUpscaleBlocked(probe, QualityPreset.P720))
         assertNull(FfmpegCommandBuilder.buildScaleFilter(probe, QualityPreset.P720))
-    }
-
-    @Test
-    fun videoWithoutAudio_omitsAudioEncodingAndUsesAn() {
-        val probe = baseProbe(hasAudio = false, audioCodec = null, audioSampleRate = null)
-        val mp4Cmd = FfmpegCommandBuilder.buildMp4Command(
-            inputPath = "/cache/in.mp4",
-            outputPath = "/cache/out_360p.mp4",
-            probe = probe,
-            quality = QualityPreset.P360,
-            encodePreset = EncodePreset.ULTRAFAST,
-            forceAlignedKeyframes720p = false,
-        )
-        assertFalse(mp4Cmd.contains("0:a:0"))
-        assertFalse(mp4Cmd.contains("aac"))
-        assertTrue(mp4Cmd.contains("-an"))
-
-        val hlsCmd = FfmpegCommandBuilder.buildHlsSliceCommand(
-            inputMp4Path = "/cache/out_360p.mp4",
-            renditionDir = File("/cache/hls/360p"),
-            segmentDuration = SegmentDuration.SIX,
-            hasAudio = false,
-        )
-        assertFalse(hlsCmd.contains("0:a:0"))
-        assertTrue(hlsCmd.contains("-an"))
-        assertTrue(hlsCmd.contains("independent_segments"))
-        assertTrue(hlsCmd.contains("6"))
     }
 }

@@ -2,11 +2,15 @@ package com.local.hlsstudio.ui
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.local.hlsstudio.data.HistoryRepository
 import com.local.hlsstudio.data.model.ConversionRequest
 import com.local.hlsstudio.data.model.EncodePreset
+import com.local.hlsstudio.data.model.ExportHistoryEntry
+import com.local.hlsstudio.data.model.HlsAudioMode
 import com.local.hlsstudio.data.model.JobStateBus
 import com.local.hlsstudio.data.model.JobStatus
 import com.local.hlsstudio.data.model.LiveJobSnapshot
@@ -16,6 +20,7 @@ import com.local.hlsstudio.data.model.VideoProbeResult
 import com.local.hlsstudio.media.FfmpegCommandBuilder
 import com.local.hlsstudio.media.MediaEngineFactory
 import com.local.hlsstudio.media.StorageUtils
+import com.local.hlsstudio.media.ThumbnailHelper
 import com.local.hlsstudio.media.VideoProbeHelper
 import com.local.hlsstudio.service.ConversionForegroundService
 import kotlinx.coroutines.CancellationException
@@ -30,12 +35,20 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
+enum class StudioTab {
+    STUDIO,
+    EXPORTS,
+}
+
 data class StudioUiState(
+    val selectedTab: StudioTab = StudioTab.STUDIO,
+    val isDarkTheme: Boolean = true,
     val stagedJobId: String? = null,
     val stagedInputPath: String? = null,
     val sourceUriString: String? = null,
     val sourceDisplayName: String? = null,
-    val sanitizedBaseName: String? = null,
+    val outputIdInput: String = "",
+    val thumbnail: Bitmap? = null,
     val probe: VideoProbeResult? = null,
     val isImporting: Boolean = false,
     val importProgress: Float = 0f,
@@ -56,13 +69,29 @@ data class StudioUiState(
     ),
     val encodePreset: EncodePreset = EncodePreset.ULTRAFAST,
     val segmentDuration: SegmentDuration = SegmentDuration.SIX,
+    val audioMode: HlsAudioMode = HlsAudioMode.MUXED,
+    val zeroPadSegments: Boolean = true,
     val forceAlignedKeyframes720p: Boolean = false,
+    val previewZipExpanded: Boolean = false,
+    val settingsSheetOpen: Boolean = false,
     val logExpanded: Boolean = false,
+    val cancelDialogOpen: Boolean = false,
+    val history: List<ExportHistoryEntry> = emptyList(),
+    val verifiedExistingFiles: Map<String, Set<String>> = emptyMap(),
     val toastMessage: String? = null,
     val liveJob: LiveJobSnapshot = LiveJobSnapshot(),
 ) {
+    val effectiveOutputId: String
+        get() = StorageUtils.sanitizeOutputId(outputIdInput.ifBlank { sourceDisplayName ?: "video" })
+
     val isRunning: Boolean
         get() = liveJob.status == JobStatus.RUNNING
+
+    val showProgressOverlay: Boolean
+        get() = liveJob.status == JobStatus.RUNNING ||
+            liveJob.status == JobStatus.COMPLETED ||
+            liveJob.status == JobStatus.CANCELLED ||
+            liveJob.status == JobStatus.FAILED
 
     val hasEnoughRecommendedSpace: Boolean
         get() = probe == null || freeStorageBytes >= probe.recommendedDiskBytes
@@ -75,8 +104,8 @@ data class StudioUiState(
             stagedJobId != null &&
             (mp4Qualities.isNotEmpty() || (exportHlsZip && hlsQualities.isNotEmpty()))
 
-    val hlsOnlyQualities: Set<QualityPreset>
-        get() = if (exportHlsZip) hlsQualities - mp4Qualities else emptySet()
+    val settingsSummaryText: String
+        get() = "${encodePreset.displayLabel} • ${segmentDuration.displayLabel} segments • ${audioMode.shortLabel}"
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -89,6 +118,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         refreshStorageStats()
+
+        viewModelScope.launch {
+            HistoryRepository.darkThemeFlow(appContext).collect { isDark ->
+                _uiState.update { it.copy(isDarkTheme = isDark) }
+            }
+        }
+
+        viewModelScope.launch {
+            HistoryRepository.historyFlow(appContext).collect { entries ->
+                _uiState.update { it.copy(history = entries) }
+                val verified = HistoryRepository.filterExistingEntries(appContext, entries)
+                _uiState.update { it.copy(verifiedExistingFiles = verified) }
+            }
+        }
+
         viewModelScope.launch {
             var previousStatus = JobStatus.IDLE
             JobStateBus.snapshot.collect { snapshot ->
@@ -100,11 +144,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 previousStatus = snapshot.status
                 _uiState.update { state ->
                     if (justFinished) {
-                        // Service already wiped cacheDir/work/<job_id> upon terminal state.
                         state.copy(
                             liveJob = snapshot,
                             stagedJobId = null,
                             stagedInputPath = null,
+                            cancelDialogOpen = false,
                         )
                     } else {
                         state.copy(liveJob = snapshot)
@@ -117,13 +161,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectTab(tab: StudioTab) {
+        _uiState.update { it.copy(selectedTab = tab) }
+        if (tab == StudioTab.EXPORTS) {
+            refreshHistoryVerification()
+            refreshStorageStats()
+        }
+    }
+
+    fun toggleDarkTheme() {
+        val next = !_uiState.value.isDarkTheme
+        _uiState.update { it.copy(isDarkTheme = next) }
+        viewModelScope.launch {
+            HistoryRepository.setDarkTheme(appContext, next)
+        }
+    }
+
+    fun onOutputIdChanged(value: String) {
+        _uiState.update { it.copy(outputIdInput = value.take(64)) }
+    }
+
+    fun clearOutputId() {
+        _uiState.update { it.copy(outputIdInput = "") }
+    }
+
     fun onVideoPicked(uri: Uri) {
         if (_uiState.value.isRunning) {
             showMessage("Wait for the active conversion to finish or cancel it first.")
             return
         }
 
-        // Persist read permission if the SAF provider supports it so retry/re-import stays easy.
         runCatching {
             appContext.contentResolver.takePersistableUriPermission(
                 uri,
@@ -140,6 +207,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             JobStateBus.resetToIdle()
+            replaceThumbnail(null)
 
             val newJobId = UUID.randomUUID().toString().take(12)
             val displayName = withContext(Dispatchers.IO) {
@@ -148,7 +216,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val expectedSize = withContext(Dispatchers.IO) {
                 StorageUtils.getContentSizeBytes(appContext, uri)
             }
-            val sanitizedName = StorageUtils.sanitizeBaseName(displayName)
+            val defaultOutputId = StorageUtils.sanitizeBaseName(displayName)
             val destFile = File(StorageUtils.jobWorkDir(appContext.cacheDir, newJobId), "input.mp4")
 
             _uiState.update {
@@ -157,7 +225,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     stagedInputPath = null,
                     sourceUriString = uri.toString(),
                     sourceDisplayName = displayName,
-                    sanitizedBaseName = sanitizedName,
+                    outputIdInput = defaultOutputId,
                     probe = null,
                     isImporting = true,
                     importProgress = 0f,
@@ -190,13 +258,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         importProgress = 1f,
-                        importStatusText = "Inspecting streams with ffprobe...",
+                        importStatusText = "Inspecting streams & extracting preview...",
                     )
                 }
 
                 val probeResult = probeHelper.probe(destFile.absolutePath).getOrElse { throw it }
+                val thumb = ThumbnailHelper.extractThumbnail(destFile.absolutePath)
 
-                // Prevent accidental upscaling on smaller sources by deselecting disallowed tiers.
                 val allowedMp4 = _uiState.value.mp4Qualities
                     .filterNot { FfmpegCommandBuilder.isUpscaleBlocked(probeResult, it) }
                     .toSet()
@@ -213,6 +281,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     StorageUtils.getDirectorySizeBytes(StorageUtils.workRootDir(appContext.cacheDir))
                 }
 
+                replaceThumbnail(thumb)
                 _uiState.update {
                     it.copy(
                         stagedJobId = newJobId,
@@ -237,9 +306,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.IO) {
                     StorageUtils.deleteJobWorkDir(appContext.cacheDir, newJobId)
                 }
-                _uiState.update {
-                    it.copy(isImporting = false, importStatusText = "")
-                }
+                _uiState.update { it.copy(isImporting = false, importStatusText = "") }
                 refreshStorageStats()
             } catch (t: Throwable) {
                 withContext(Dispatchers.IO) {
@@ -295,12 +362,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(segmentDuration = duration) }
     }
 
+    fun selectAudioMode(mode: HlsAudioMode) {
+        _uiState.update { it.copy(audioMode = mode) }
+    }
+
+    fun toggleZeroPadSegments(enabled: Boolean) {
+        _uiState.update { it.copy(zeroPadSegments = enabled) }
+    }
+
     fun toggleForceAlignedKeyframes720p(enabled: Boolean) {
         _uiState.update { it.copy(forceAlignedKeyframes720p = enabled) }
     }
 
+    fun togglePreviewZipExpanded() {
+        _uiState.update { it.copy(previewZipExpanded = !it.previewZipExpanded) }
+    }
+
+    fun setSettingsSheetOpen(open: Boolean) {
+        _uiState.update { it.copy(settingsSheetOpen = open) }
+    }
+
     fun toggleLogExpanded() {
         _uiState.update { it.copy(logExpanded = !it.logExpanded) }
+    }
+
+    fun setCancelDialogOpen(open: Boolean) {
+        _uiState.update { it.copy(cancelDialogOpen = open) }
     }
 
     fun clearToast() {
@@ -313,7 +400,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val inputPath = state.stagedInputPath
         val probe = state.probe
         val displayName = state.sourceDisplayName ?: "video.mp4"
-        val sanitized = state.sanitizedBaseName ?: StorageUtils.sanitizeBaseName(displayName)
+        val outputId = state.effectiveOutputId
 
         if (jobId == null || inputPath == null || probe == null) {
             showMessage("Please pick an MP4 video first.")
@@ -332,21 +419,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             jobId = jobId,
             inputFilePath = inputPath,
             sourceDisplayName = displayName,
-            sanitizedBaseName = sanitized,
+            outputId = outputId,
             probe = probe,
             mp4Qualities = state.mp4Qualities,
             exportHlsZip = state.exportHlsZip,
             hlsQualities = state.hlsQualities,
             encodePreset = state.encodePreset,
             segmentDuration = state.segmentDuration,
+            audioMode = state.audioMode,
+            zeroPadSegments = state.zeroPadSegments,
             forceAlignedKeyframes720p = state.forceAlignedKeyframes720p,
         )
 
+        _uiState.update { it.copy(selectedTab = StudioTab.STUDIO, logExpanded = false) }
         ConversionForegroundService.start(appContext, request)
     }
 
-    fun cancelConversion() {
+    fun confirmCancelConversion() {
+        _uiState.update { it.copy(cancelDialogOpen = false) }
         ConversionForegroundService.cancel(appContext)
+    }
+
+    fun resetToNewVideo(openExportsTab: Boolean = false) {
+        JobStateBus.resetToIdle()
+        replaceThumbnail(null)
+        _uiState.update {
+            it.copy(
+                selectedTab = if (openExportsTab) StudioTab.EXPORTS else StudioTab.STUDIO,
+                stagedJobId = null,
+                stagedInputPath = null,
+                sourceDisplayName = null,
+                outputIdInput = "",
+                probe = null,
+                importError = null,
+                logExpanded = false,
+                previewZipExpanded = false,
+            )
+        }
+        if (openExportsTab) {
+            refreshHistoryVerification()
+        }
+        refreshStorageStats()
     }
 
     fun clearTempCache() {
@@ -363,13 +476,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 StorageUtils.getFreeInternalBytes(appContext.cacheDir)
             }
             JobStateBus.resetToIdle()
+            replaceThumbnail(null)
             _uiState.update {
                 it.copy(
                     stagedJobId = null,
                     stagedInputPath = null,
                     probe = null,
                     sourceDisplayName = null,
-                    sanitizedBaseName = null,
+                    outputIdInput = "",
                     importError = null,
                     isImporting = false,
                     cacheSizeBytes = 0L,
@@ -384,6 +498,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun removeHistoryEntryOnly(entry: ExportHistoryEntry) {
+        viewModelScope.launch {
+            HistoryRepository.removeEntry(appContext, entry.id)
+            showMessage("Removed ${entry.outputId} from history.")
+        }
+    }
+
+    fun deleteHistoryFilesAndEntry(entry: ExportHistoryEntry) {
+        viewModelScope.launch {
+            val deleted = HistoryRepository.deleteFilesAndEntry(appContext, entry)
+            showMessage("Deleted $deleted file(s) and removed ${entry.outputId}.")
+            refreshStorageStats()
+        }
+    }
+
+    fun refreshHistoryVerification() {
+        viewModelScope.launch {
+            val entries = _uiState.value.history
+            val verified = HistoryRepository.filterExistingEntries(appContext, entries)
+            _uiState.update { it.copy(verifiedExistingFiles = verified) }
+        }
+    }
+
     fun refreshStorageStats() {
         viewModelScope.launch {
             val free = withContext(Dispatchers.IO) {
@@ -394,6 +531,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _uiState.update { it.copy(freeStorageBytes = free, cacheSizeBytes = cache) }
         }
+    }
+
+    private fun replaceThumbnail(newBitmap: Bitmap?) {
+        _uiState.update { it.copy(thumbnail = newBitmap) }
     }
 
     private fun showMessage(message: String) {

@@ -1,0 +1,554 @@
+package com.local.hlsstudio.ui.screen
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.local.hlsstudio.R
+import com.local.hlsstudio.data.model.EncodePreset
+import com.local.hlsstudio.data.model.HlsAudioMode
+import com.local.hlsstudio.data.model.SegmentDuration
+import com.local.hlsstudio.ui.StudioUiState
+import com.local.hlsstudio.ui.theme.StudioTheme
+import com.local.hlsstudio.ui.theme.TabularNumberStyle
+
+@Composable
+fun StudioCard(
+    modifier: Modifier = Modifier,
+    borderColor: Color? = null,
+    contentPadding: PaddingValues = PaddingValues(14.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val c = StudioTheme.colors
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = c.card,
+        border = BorderStroke(1.dp, borderColor ?: c.cardBorder),
+    ) {
+        Column(modifier = Modifier.padding(contentPadding), content = content)
+    }
+}
+
+@Composable
+fun PillBadge(
+    text: String,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+    tabular: Boolean = false,
+) {
+    Surface(
+        modifier = modifier,
+        color = containerColor,
+        shape = RoundedCornerShape(999.dp),
+    ) {
+        Text(
+            text = text,
+            style = if (tabular) {
+                MaterialTheme.typography.labelSmall.merge(TabularNumberStyle)
+            } else {
+                MaterialTheme.typography.labelSmall
+            },
+            color = contentColor,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+    }
+}
+
+@Composable
+fun DashedVideoDropZone(
+    enabled: Boolean,
+    onBrowseClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = StudioTheme.colors
+    val dashColor = c.primary.copy(alpha = if (enabled) 0.65f else 0.3f)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(164.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(c.card)
+            .clickable(enabled = enabled, onClick = onBrowseClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize().padding(1.dp)) {
+            drawRoundRect(
+                color = dashColor,
+                cornerRadius = CornerRadius(15.dp.toPx(), 15.dp.toPx()),
+                style = Stroke(
+                    width = 1.6.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f),
+                ),
+            )
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 20.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(c.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_upload_video),
+                    contentDescription = null,
+                    tint = c.primary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            Text(
+                text = "Select MP4 Video",
+                style = MaterialTheme.typography.titleMedium,
+                color = c.textPrimary,
+            )
+            Text(
+                text = "Pick a 720p MP4 from device storage",
+                style = MaterialTheme.typography.bodySmall,
+                color = c.textSecondary,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            FilledTonalButton(
+                onClick = onBrowseClick,
+                enabled = enabled,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = c.primaryContainer,
+                    contentColor = c.primary,
+                ),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+            ) {
+                Text("Browse Files", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+fun FfmpegConsoleDrawer(
+    logLines: List<String>,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    collapsedLabel: String = "Show Technical Logs",
+    modifier: Modifier = Modifier,
+) {
+    val c = StudioTheme.colors
+    val context = LocalContext.current
+
+    StudioCard(modifier = modifier, contentPadding = PaddingValues(12.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onToggleExpanded() },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (expanded) "Technical Logs (FFmpeg)" else collapsedLabel,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = c.textPrimary,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                PillBadge(
+                    text = "${logLines.size}",
+                    containerColor = c.elevated,
+                    contentColor = c.textSecondary,
+                    tabular = true,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (expanded && logLines.isNotEmpty()) {
+                    IconButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("FFmpeg Logs", logLines.joinToString("\n")))
+                            Toast.makeText(context, "Copied ${logLines.size} log lines", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_copy),
+                            contentDescription = "Copy Logs",
+                            tint = c.textSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_expand_more),
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = c.textSecondary,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .rotate(if (expanded) 180f else 0f),
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(),
+            exit = shrinkVertically(),
+        ) {
+            val vScroll = rememberScrollState()
+            val hScroll = rememberScrollState()
+            LaunchedEffect(logLines.size) {
+                if (logLines.isNotEmpty()) vScroll.animateScrollTo(vScroll.maxValue)
+            }
+            Surface(
+                color = c.consoleBg,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, c.cardBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+                    .heightIn(min = 110.dp, max = 230.dp),
+            ) {
+                if (logLines.isEmpty()) {
+                    Box(modifier = Modifier.padding(14.dp), contentAlignment = Alignment.CenterStart) {
+                        Text(
+                            text = "FFmpeg output will appear here while encoding...",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = c.textMuted,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = logLines.joinToString("\n"),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.5.sp,
+                        lineHeight = 14.5.sp,
+                        color = c.consoleText,
+                        modifier = Modifier
+                            .verticalScroll(vScroll)
+                            .horizontalScroll(hScroll)
+                            .padding(10.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EncodingSettingsBottomSheet(
+    state: StudioUiState,
+    onDismiss: () -> Unit,
+    onSelectPreset: (EncodePreset) -> Unit,
+    onSelectSegmentDuration: (SegmentDuration) -> Unit,
+    onSelectAudioMode: (HlsAudioMode) -> Unit,
+    onToggleZeroPad: (Boolean) -> Unit,
+    onToggleForceAligned720p: (Boolean) -> Unit,
+) {
+    val c = StudioTheme.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = c.card,
+        contentColor = c.textPrimary,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Encoding Settings",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = c.textPrimary,
+                )
+                TextButton(onClick = onDismiss) {
+                    Text("Done", color = c.primary, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            // Speed Preset
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Speed Preset", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    EncodePreset.entries.forEachIndexed { idx, preset ->
+                        SegmentedButton(
+                            selected = state.encodePreset == preset,
+                            onClick = { onSelectPreset(preset) },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = idx,
+                                count = EncodePreset.entries.size,
+                            ),
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = c.primaryContainer,
+                                activeContentColor = c.primary,
+                                inactiveContainerColor = c.elevated,
+                                inactiveContentColor = c.textSecondary,
+                                activeBorderColor = c.primary,
+                                inactiveBorderColor = c.cardBorder,
+                            ),
+                        ) {
+                            Text(preset.displayLabel, maxLines = 1)
+                        }
+                    }
+                }
+                Text(
+                    text = state.encodePreset.helperText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.textSecondary,
+                )
+            }
+
+            // HLS Segment Length
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("HLS Segment Length", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SegmentDuration.entries.forEachIndexed { idx, seg ->
+                        SegmentedButton(
+                            selected = state.segmentDuration == seg,
+                            onClick = { onSelectSegmentDuration(seg) },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = idx,
+                                count = SegmentDuration.entries.size,
+                            ),
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = c.tealContainer,
+                                activeContentColor = c.teal,
+                                inactiveContainerColor = c.elevated,
+                                inactiveContentColor = c.textSecondary,
+                                activeBorderColor = c.teal,
+                                inactiveBorderColor = c.cardBorder,
+                            ),
+                        ) {
+                            Text(seg.displayLabel, style = TabularNumberStyle)
+                        }
+                    }
+                }
+            }
+
+            // HLS Audio Packaging
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("HLS Audio Packaging", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                HlsAudioMode.entries.forEach { mode ->
+                    val selected = state.audioMode == mode
+                    Surface(
+                        color = if (selected) c.tealContainer else c.elevated,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, if (selected) c.teal else c.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectAudioMode(mode) },
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Text(
+                                text = mode.displayLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) c.teal else c.textPrimary,
+                            )
+                            Text(
+                                text = if (mode == HlsAudioMode.MUXED) {
+                                    "Audio + video inside each rendition (half the CDN/HTTP requests)."
+                                } else {
+                                    "Exports AAC audio once as playlist-1.m3u8; video renditions start at playlist-2.m3u8."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = c.textSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = c.cardBorder)
+
+            // Segment Numbering Toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Zero-padded segments (001)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = c.textPrimary,
+                    )
+                    Text(
+                        text = if (state.zeroPadSegments) {
+                            "segment-1-001.ts, segment-1-002.ts (strict sort order)"
+                        } else {
+                            "segment-1-1.ts, segment-1-2.ts (simple numbering)"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.textSecondary,
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = state.zeroPadSegments,
+                    onCheckedChange = onToggleZeroPad,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = c.onPrimary,
+                        checkedTrackColor = c.teal,
+                        uncheckedTrackColor = c.elevated,
+                        uncheckedBorderColor = c.cardBorder,
+                    ),
+                )
+            }
+
+            // Force Aligned Keyframes Toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Force aligned keyframes on 720p",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = c.textPrimary,
+                    )
+                    Text(
+                        text = "Off by default for instant stream copy. Enable to re-encode 720p with 2s GOP alignment.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.textSecondary,
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = state.forceAlignedKeyframes720p,
+                    onCheckedChange = onToggleForceAligned720p,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = c.onPrimary,
+                        checkedTrackColor = c.warning,
+                        uncheckedTrackColor = c.elevated,
+                        uncheckedBorderColor = c.cardBorder,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun CancelConversionDialog(
+    onConfirmCancel: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = StudioTheme.colors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = c.card,
+        title = { Text("Cancel Conversion?", color = c.textPrimary) },
+        text = {
+            Text(
+                "Stop conversion and clean temporary files? Partial outputs will be discarded.",
+                color = c.textSecondary,
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmCancel,
+                colors = ButtonDefaults.buttonColors(containerColor = c.danger, contentColor = Color.White),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text("Stop & Clean")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                border = BorderStroke(1.dp, c.cardBorder),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text("Keep Running", color = c.textPrimary)
+            }
+        },
+    )
+}

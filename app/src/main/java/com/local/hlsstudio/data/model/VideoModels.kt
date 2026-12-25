@@ -40,16 +40,35 @@ enum class QualityPreset(
     ),
 }
 
-enum class EncodePreset(val ffmpegName: String, val displayLabel: String) : Serializable {
-    ULTRAFAST("ultrafast", "ultrafast"),
-    VERYFAST("veryfast", "veryfast"),
-    FAST("fast", "fast"),
+enum class EncodePreset(
+    val ffmpegName: String,
+    val displayLabel: String,
+    val helperText: String,
+) : Serializable {
+    ULTRAFAST("ultrafast", "Ultrafast", "Fastest encode & lowest heat; slightly larger files."),
+    VERYFAST("veryfast", "Veryfast", "Balanced speed and compression for most videos."),
+    FAST("fast", "Fast", "Smallest files & sharpest text; takes longer and uses more battery."),
 }
 
 enum class SegmentDuration(val seconds: Int, val displayLabel: String) : Serializable {
     FOUR(4, "4s"),
     SIX(6, "6s"),
     TEN(10, "10s"),
+}
+
+enum class HlsAudioMode(
+    val displayLabel: String,
+    val shortLabel: String,
+) : Serializable {
+    MUXED("Muxed (Recommended)", "Muxed Audio"),
+    DEMUXED("Separate Audio (playlist-1)", "Demuxed Audio"),
+}
+
+enum class PipelineStage(val title: String) {
+    INSPECTING("Inspecting Video"),
+    ENCODING_MP4("Encoding MP4 Qualities"),
+    SLICING_HLS("Slicing Flat HLS Segments"),
+    PACKAGING_EXPORTING("Packaging ZIP & Exporting"),
 }
 
 data class VideoProbeResult(
@@ -101,24 +120,40 @@ data class ConversionRequest(
     val jobId: String,
     val inputFilePath: String,
     val sourceDisplayName: String,
-    val sanitizedBaseName: String,
+    val outputId: String,
     val probe: VideoProbeResult,
     val mp4Qualities: Set<QualityPreset>,
     val exportHlsZip: Boolean,
     val hlsQualities: Set<QualityPreset>,
     val encodePreset: EncodePreset,
     val segmentDuration: SegmentDuration,
-    val forceAlignedKeyframes720p: Boolean,
+    val audioMode: HlsAudioMode = HlsAudioMode.MUXED,
+    val zeroPadSegments: Boolean = true,
+    val forceAlignedKeyframes720p: Boolean = false,
 ) : Serializable {
     /**
-     * Union of standalone MP4 exports and HLS renditions.
-     * Step A encodes each quality in this set exactly once to avoid double encoding.
+     * Union of standalone MP4 exports and HLS renditions, ordered highest -> lowest
+     * so fast 720p stream-copy finishes first and Step A encodes each quality exactly once.
      */
     val stepAQualities: List<QualityPreset>
-        get() = QualityPreset.entries.filter { it in mp4Qualities || (exportHlsZip && it in hlsQualities) }
+        get() = QualityPreset.entries
+            .filter { it in mp4Qualities || (exportHlsZip && it in hlsQualities) }
+            .sortedByDescending { it.shortEdge }
 
-    val orderedHlsQualities: List<QualityPreset>
-        get() = if (exportHlsZip) QualityPreset.entries.filter { it in hlsQualities } else emptyList()
+    /**
+     * Selected HLS qualities ordered highest -> lowest so playlist-1 = highest quality.
+     */
+    val orderedHlsQualitiesDescending: List<QualityPreset>
+        get() = if (exportHlsZip) {
+            QualityPreset.entries
+                .filter { it in hlsQualities }
+                .sortedByDescending { it.shortEdge }
+        } else {
+            emptyList()
+        }
+
+    val useDemuxedAudio: Boolean
+        get() = exportHlsZip && audioMode == HlsAudioMode.DEMUXED && probe.hasAudio
 }
 
 data class ExportedFileInfo(
@@ -127,6 +162,18 @@ data class ExportedFileInfo(
     val sizeBytes: Long,
     val mimeType: String,
     val uriString: String?,
+)
+
+data class ExportHistoryEntry(
+    val id: String,
+    val outputId: String,
+    val createdAtEpochMs: Long,
+    val elapsedMs: Long,
+    val outputFolder: String,
+    val hasHlsZip: Boolean,
+    val qualities: List<String>,
+    val totalSizeBytes: Long,
+    val files: List<ExportedFileInfo>,
 )
 
 enum class JobStatus {
@@ -141,11 +188,16 @@ enum class JobStatus {
 data class LiveJobSnapshot(
     val status: JobStatus = JobStatus.IDLE,
     val jobId: String? = null,
+    val outputId: String? = null,
+    val activeStage: PipelineStage = PipelineStage.INSPECTING,
+    val completedStages: Set<PipelineStage> = emptySet(),
+    val stageSubLabels: Map<PipelineStage, String> = emptyMap(),
     val stageLabel: String = "",
     val detailLabel: String = "",
     val stepProgress: Float = 0f,
     val overallProgress: Float = 0f,
     val speedLabel: String? = null,
+    val etaMs: Long? = null,
     val errorMessage: String? = null,
     val outputFolderLabel: String? = null,
     val exportedFiles: List<ExportedFileInfo> = emptyList(),

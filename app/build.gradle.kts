@@ -13,8 +13,8 @@ android {
         applicationId = "com.local.hlsstudio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.1.0"
 
         // Ship both 64-bit (arm64-v8a) and 32-bit NEON (armeabi-v7a) so the APK installs on
         // both 64-bit phones and 32-bit Samsung/budget devices, while excluding x86_64 emulator libs.
@@ -91,6 +91,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.datastore.preferences)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

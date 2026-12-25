@@ -2,14 +2,17 @@ package com.local.hlsstudio.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -21,12 +24,29 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
 
         setContent {
-            LocalHlsStudioTheme {
-                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
+            LaunchedEffect(uiState.isDarkTheme) {
+                if (uiState.isDarkTheme) {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+                        navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+                    )
+                } else {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+                        navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+                    )
+                }
+            }
+
+            LocalHlsStudioTheme(darkTheme = uiState.isDarkTheme) {
                 val pickMp4Launcher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument(),
                 ) { uri ->
@@ -38,21 +58,27 @@ class MainActivity : ComponentActivity() {
                 val permissionsLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestMultiplePermissions(),
                 ) {
-                    // Proceed with foreground conversion even if POST_NOTIFICATIONS is denied;
-                    // progress remains visible in-app and API 26-28 exporter falls back cleanly if needed.
                     viewModel.startConversion()
                 }
 
                 StudioScreen(
                     state = uiState,
+                    onSelectTab = viewModel::selectTab,
+                    onToggleDarkTheme = viewModel::toggleDarkTheme,
                     onPickVideo = {
                         pickMp4Launcher.launch(arrayOf("video/mp4"))
                     },
+                    onOutputIdChanged = viewModel::onOutputIdChanged,
+                    onClearOutputId = viewModel::clearOutputId,
                     onToggleMp4Quality = viewModel::toggleMp4Quality,
                     onToggleExportHls = viewModel::toggleExportHlsZip,
                     onToggleHlsQuality = viewModel::toggleHlsQuality,
+                    onTogglePreviewZipExpanded = viewModel::togglePreviewZipExpanded,
+                    onSetSettingsSheetOpen = viewModel::setSettingsSheetOpen,
                     onSelectPreset = viewModel::selectEncodePreset,
                     onSelectSegmentDuration = viewModel::selectSegmentDuration,
+                    onSelectAudioMode = viewModel::selectAudioMode,
+                    onToggleZeroPad = viewModel::toggleZeroPadSegments,
                     onToggleForceAligned720p = viewModel::toggleForceAlignedKeyframes720p,
                     onToggleLogExpanded = viewModel::toggleLogExpanded,
                     onConvertClick = {
@@ -78,8 +104,12 @@ class MainActivity : ComponentActivity() {
                             viewModel.startConversion()
                         }
                     },
-                    onCancelClick = viewModel::cancelConversion,
+                    onSetCancelDialogOpen = viewModel::setCancelDialogOpen,
+                    onConfirmCancel = viewModel::confirmCancelConversion,
+                    onDoneNewVideo = { viewModel.resetToNewVideo(openExportsTab = false) },
                     onClearCacheClick = viewModel::clearTempCache,
+                    onRemoveHistoryOnly = viewModel::removeHistoryEntryOnly,
+                    onDeleteHistoryFilesAndEntry = viewModel::deleteHistoryFilesAndEntry,
                     onToastShown = viewModel::clearToast,
                 )
             }
@@ -89,5 +119,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshStorageStats()
+        viewModel.refreshHistoryVerification()
     }
 }

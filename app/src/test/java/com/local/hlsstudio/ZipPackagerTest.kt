@@ -12,22 +12,43 @@ import java.util.zip.ZipFile
 class ZipPackagerTest {
 
     @Test
-    fun zipsHlsFolderWithFlatRootAndNoOuterWrapper() = runBlocking {
-        val tempRoot = Files.createTempDirectory("hls_zip_test").toFile()
+    fun zipsFlatHlsWithNumericOrderAndRealTimestamps() = runBlocking {
+        val tempRoot = Files.createTempDirectory("hls_flat_zip_test").toFile()
         try {
             val hlsDir = File(tempRoot, "hls").apply { mkdirs() }
-            File(hlsDir, "master.m3u8").writeText("#EXTM3U\n")
-            val dir360 = File(hlsDir, "360p").apply { mkdirs() }
-            File(dir360, "index.m3u8").writeText("#EXTM3U\n")
-            File(dir360, "seg_000.ts").writeBytes(ByteArray(1024) { it.toByte() })
+            val names = listOf(
+                "segment-2-10.ts",
+                "segment-1-2.ts",
+                "playlist-2.m3u8",
+                "segment-1-10.ts",
+                "master.m3u8",
+                "segment-1-1.ts",
+                "playlist-1.m3u8",
+            )
+            names.forEach { File(hlsDir, it).writeBytes(ByteArray(256) { 1 }) }
 
-            val zipOut = File(tempRoot, "video_hls.zip")
-            ZipPackager.zipDirectoryFlat(hlsDir, zipOut)
+            val fixedTime = 1_766_680_000_000L // Dec 2025+
+            val zipOut = File(tempRoot, "vid-1_hls.zip")
+            ZipPackager.zipDirectoryFlat(hlsDir, zipOut, entryTimestampMs = fixedTime)
 
             ZipFile(zipOut).use { zf ->
-                val entries = zf.entries().toList().map { it.name }
-                assertEquals(listOf("master.m3u8", "360p/index.m3u8", "360p/seg_000.ts"), entries)
-                assertTrue(entries.none { it.startsWith("hls/") })
+                val entries = zf.entries().toList()
+                val entryNames = entries.map { it.name }
+                assertEquals(
+                    listOf(
+                        "master.m3u8",
+                        "playlist-1.m3u8",
+                        "playlist-2.m3u8",
+                        "segment-1-1.ts",
+                        "segment-1-2.ts",
+                        "segment-1-10.ts",
+                        "segment-2-10.ts",
+                    ),
+                    entryNames,
+                )
+                assertTrue(entryNames.none { it.contains('/') })
+                // Confirm non-epoch real timestamps (within DOS 2-second rounding tolerance).
+                assertTrue(entries.all { kotlin.math.abs(it.time - fixedTime) <= 2000L })
             }
         } finally {
             tempRoot.deleteRecursively()

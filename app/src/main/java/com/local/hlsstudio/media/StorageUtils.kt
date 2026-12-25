@@ -16,33 +16,41 @@ import java.util.Locale
 object StorageUtils {
     const val BUFFER_SIZE = 64 * 1024 // 64 KB streaming buffer
     const val WORK_DIR_NAME = "work"
-    private const val MAX_BASE_NAME_LENGTH = 64
+    private const val MAX_OUTPUT_ID_LENGTH = 64
 
     fun workRootDir(cacheDir: File): File = File(cacheDir, WORK_DIR_NAME)
 
     fun jobWorkDir(cacheDir: File, jobId: String): File = File(workRootDir(cacheDir), jobId)
 
     /**
-     * Converts arbitrary filenames (spaces, accents, emojis, slashes, quotes) into safe,
-     * portable folder/file stems suitable for Android MediaStore, URLs, and Cloudflare R2.
+     * Strictly sanitizes user-entered Output IDs or raw filenames (spaces, emojis, accents,
+     * dots, slashes, symbols) to `[a-zA-Z0-9_-]` for MediaStore, URLs, and cloud buckets.
      */
-    fun sanitizeBaseName(rawDisplayName: String?): String {
-        val raw = rawDisplayName.orEmpty().trim()
-        val withoutExt = if (raw.lowercase(Locale.ROOT).endsWith(".mp4")) {
-            raw.dropLast(4)
+    fun sanitizeOutputId(raw: String?): String {
+        val trimmed = raw.orEmpty().trim()
+        val withoutExt = if (trimmed.lowercase(Locale.ROOT).endsWith(".mp4")) {
+            trimmed.dropLast(4)
         } else {
-            val dot = raw.lastIndexOf('.')
-            if (dot > 0) raw.substring(0, dot) else raw
+            trimmed
         }
         val normalized = Normalizer.normalize(withoutExt, Normalizer.Form.NFKD)
             .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
         val replaced = normalized
-            .replace(Regex("[^A-Za-z0-9._-]+"), "_")
-            .replace(Regex("_+"), "_")
-            .trim('_', '.', '-')
-            .take(MAX_BASE_NAME_LENGTH)
-            .trim('_', '.', '-')
+            .replace(Regex("[^A-Za-z0-9_-]+"), "-")
+            .replace(Regex("-{2,}"), "-")
+            .replace(Regex("_{2,}"), "_")
+            .trim('-', '_')
+            .take(MAX_OUTPUT_ID_LENGTH)
+            .trim('-', '_')
         return replaced.ifEmpty { "video" }
+    }
+
+    /** Backwards-compatible helper delegating to [sanitizeOutputId] after stripping file extension. */
+    fun sanitizeBaseName(rawDisplayName: String?): String {
+        val trimmed = rawDisplayName.orEmpty().trim()
+        val dot = trimmed.lastIndexOf('.')
+        val stem = if (dot > 0) trimmed.substring(0, dot) else trimmed
+        return sanitizeOutputId(stem)
     }
 
     fun getDisplayName(context: Context, uri: Uri): String {
@@ -167,7 +175,19 @@ object StorageUtils {
         return if (hours > 0) {
             String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
         } else {
-            String.format(Locale.US, "%d:%02d", minutes, seconds)
+            String.format(Locale.US, "%02d:%02d", minutes, seconds)
+        }
+    }
+
+    fun formatDurationHuman(durationMs: Long): String {
+        val totalSec = (durationMs / 1000L).coerceAtLeast(0L)
+        val hours = totalSec / 3600L
+        val minutes = (totalSec % 3600L) / 60L
+        val seconds = totalSec % 60L
+        return when {
+            hours > 0 -> "${hours}h ${minutes}m ${seconds}s"
+            minutes > 0 -> "${minutes}m ${seconds}s"
+            else -> "${seconds}s"
         }
     }
 }

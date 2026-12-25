@@ -8,13 +8,10 @@ import java.io.File
 import kotlin.math.roundToInt
 
 /**
- * Pure, unit-testable builder for Step A (MP4 ladder) and Step B (zero-reencode HLS slicing).
+ * Pure, unit-testable builder for Step A (MP4 ladder) and Step B (flat zero-reencode HLS slicing).
  */
 object FfmpegCommandBuilder {
 
-    /**
-     * Returns true when 720p can be safely stream-copied without re-encoding.
-     */
     fun canStreamCopy720p(
         probe: VideoProbeResult,
         forceAlignedKeyframes720p: Boolean,
@@ -23,19 +20,10 @@ object FfmpegCommandBuilder {
         return probe.canStreamCopy720pDefault
     }
 
-    /**
-     * Prevents offering or upscaling qualities whose target shorter dimension exceeds source.
-     * Note: 720p remains allowed for smaller inputs because it stream-copies or re-encodes
-     * at native resolution without upscaling.
-     */
     fun isUpscaleBlocked(probe: VideoProbeResult, quality: QualityPreset): Boolean {
         return quality != QualityPreset.P720 && probe.shortEdge < quality.shortEdge
     }
 
-    /**
-     * Computes an aspect-ratio-preserving scale filter that always produces even dimensions
-     * and never upscales smaller sources.
-     */
     fun buildScaleFilter(probe: VideoProbeResult, quality: QualityPreset): String? {
         if (probe.shortEdge <= quality.shortEdge) {
             return null
@@ -47,17 +35,11 @@ object FfmpegCommandBuilder {
         }
     }
 
-    /**
-     * Locks GOP length to ~2-second intervals based on source frame rate for clean ABR switching.
-     */
     fun computeGopFrames(frameRate: Double): Int {
         val safeFps = frameRate.takeIf { it.isFinite() && it > 0.0 } ?: 30.0
         return (safeFps * 2.0).roundToInt().coerceIn(24, 240)
     }
 
-    /**
-     * Keeps 44.1 kHz or 48 kHz source audio sample rates; resamples unusual rates to 48 kHz.
-     */
     fun chooseAudioSampleRate(sourceSampleRate: Int?): Int {
         return if (sourceSampleRate == 44100 || sourceSampleRate == 48000) {
             sourceSampleRate
@@ -66,9 +48,6 @@ object FfmpegCommandBuilder {
         }
     }
 
-    /**
-     * Builds Step A FFmpeg arguments for a single MP4 output rendition.
-     */
     fun buildMp4Command(
         inputPath: String,
         outputPath: String,
@@ -123,7 +102,7 @@ object FfmpegCommandBuilder {
                 "-g", gop,
                 "-keyint_min", gop,
                 "-sc_threshold", "0",
-                // Bound encoder thread count to keep peak RAM modest on 4 GB devices.
+                // Bound thread count to keep peak RAM modest on 4 GB devices.
                 "-threads", "4",
             ),
         )
@@ -153,17 +132,36 @@ object FfmpegCommandBuilder {
     }
 
     /**
-     * Builds Step B FFmpeg arguments to slice a Step A MP4 into HLS MPEG-TS segments
-     * with ZERO re-encoding.
+     * Formats the flat segment filename pattern inside [hlsRootDir]:
+     *   zeroPad = true  -> segment-1-%03d.ts (segment-1-001.ts, segment-1-002.ts, ...)
+     *   zeroPad = false -> segment-1-%d.ts   (segment-1-1.ts, segment-1-2.ts, ...)
+     */
+    fun buildFlatSegmentPattern(
+        hlsRootDir: File,
+        playlistIndex: Int,
+        zeroPadSegments: Boolean,
+    ): String {
+        val format = if (zeroPadSegments) "%03d" else "%d"
+        return File(hlsRootDir, "segment-$playlistIndex-$format.ts").absolutePath
+    }
+
+    /**
+     * Builds Step B FFmpeg arguments to slice a Step A MP4 directly into the flat HLS root:
+     *   playlist-<playlistIndex>.m3u8
+     *   segment-<playlistIndex>-001.ts (starts at 1, zero re-encoding)
+     *
+     * Set [includeAudio] = false for silent videos OR video-only renditions in Demuxed Audio mode.
      */
     fun buildHlsSliceCommand(
         inputMp4Path: String,
-        renditionDir: File,
+        hlsRootDir: File,
+        playlistIndex: Int,
         segmentDuration: SegmentDuration,
-        hasAudio: Boolean,
+        includeAudio: Boolean,
+        zeroPadSegments: Boolean = true,
     ): List<String> {
-        val segmentPattern = File(renditionDir, "seg_%03d.ts").absolutePath
-        val playlistPath = File(renditionDir, "index.m3u8").absolutePath
+        val segmentPattern = buildFlatSegmentPattern(hlsRootDir, playlistIndex, zeroPadSegments)
+        val playlistPath = File(hlsRootDir, "playlist-$playlistIndex.m3u8").absolutePath
 
         val args = mutableListOf(
             "-y",
@@ -173,7 +171,7 @@ object FfmpegCommandBuilder {
             "-map", "0:v:0",
         )
 
-        if (hasAudio) {
+        if (includeAudio) {
             args.addAll(listOf("-map", "0:a:0", "-c:v", "copy", "-c:a", "copy"))
         } else {
             args.addAll(listOf("-c:v", "copy", "-an"))
@@ -182,6 +180,7 @@ object FfmpegCommandBuilder {
         args.addAll(
             listOf(
                 "-f", "hls",
+                "-start_number", "1",
                 "-hls_time", segmentDuration.seconds.toString(),
                 "-hls_playlist_type", "vod",
                 "-hls_flags", "independent_segments",
@@ -190,5 +189,37 @@ object FfmpegCommandBuilder {
             ),
         )
         return args
+    }
+
+    /**
+     * Builds Step B FFmpeg arguments for the optional Demuxed Audio track (playlist-1.m3u8)
+     * reusing the already-encoded AAC stream from a Step A MP4 with zero re-encoding.
+     */
+    fun buildHlsAudioOnlySliceCommand(
+        inputMp4Path: String,
+        hlsRootDir: File,
+        playlistIndex: Int = 1,
+        segmentDuration: SegmentDuration,
+        zeroPadSegments: Boolean = true,
+    ): List<String> {
+        val segmentPattern = buildFlatSegmentPattern(hlsRootDir, playlistIndex, zeroPadSegments)
+        val playlistPath = File(hlsRootDir, "playlist-$playlistIndex.m3u8").absolutePath
+
+        return listOf(
+            "-y",
+            "-nostdin",
+            "-hide_banner",
+            "-i", inputMp4Path,
+            "-map", "0:a:0",
+            "-vn",
+            "-c:a", "copy",
+            "-f", "hls",
+            "-start_number", "1",
+            "-hls_time", segmentDuration.seconds.toString(),
+            "-hls_playlist_type", "vod",
+            "-hls_flags", "independent_segments",
+            "-hls_segment_filename", segmentPattern,
+            playlistPath,
+        )
     }
 }

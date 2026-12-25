@@ -7,10 +7,10 @@ import kotlinx.coroutines.flow.update
 
 /**
  * Process-local state bridge between ConversionForegroundService and MainViewModel.
- * Uses a bounded ring buffer of log lines so memory remains predictable on 4 GB RAM devices.
+ * Caps log lines at 500 to keep memory bounded on 4 GB RAM devices.
  */
 object JobStateBus {
-    private const val MAX_LOG_LINES = 300
+    private const val MAX_LOG_LINES = 500
 
     private val lock = Any()
     private val ringBuffer = ArrayDeque<String>(MAX_LOG_LINES)
@@ -18,13 +18,17 @@ object JobStateBus {
     private val _snapshot = MutableStateFlow(LiveJobSnapshot())
     val snapshot: StateFlow<LiveJobSnapshot> = _snapshot.asStateFlow()
 
-    fun beginJob(jobId: String, initialStage: String) {
+    fun beginJob(jobId: String, outputId: String, initialStage: String) {
         synchronized(lock) {
             ringBuffer.clear()
         }
         _snapshot.value = LiveJobSnapshot(
             status = JobStatus.RUNNING,
             jobId = jobId,
+            outputId = outputId,
+            activeStage = PipelineStage.INSPECTING,
+            completedStages = emptySet(),
+            stageSubLabels = mapOf(PipelineStage.INSPECTING to "Verifying staged MP4 & free storage..."),
             stageLabel = initialStage,
             overallProgress = 0f,
             stepProgress = 0f,
@@ -32,21 +36,52 @@ object JobStateBus {
         )
     }
 
+    fun markStageCompleted(stage: PipelineStage, summary: String? = null) {
+        _snapshot.update { current ->
+            val updatedSub = if (summary != null) {
+                current.stageSubLabels + (stage to summary)
+            } else {
+                current.stageSubLabels
+            }
+            current.copy(
+                completedStages = current.completedStages + stage,
+                stageSubLabels = updatedSub,
+            )
+        }
+    }
+
     fun updateProgress(
+        activeStage: PipelineStage,
         stageLabel: String,
         detailLabel: String = "",
         stepProgress: Float,
         overallProgress: Float,
         speedLabel: String? = null,
+        etaMs: Long? = null,
         elapsedMs: Long = 0L,
     ) {
         _snapshot.update { current ->
+            val stageDetail = buildString {
+                if (detailLabel.isNotBlank()) append(detailLabel)
+                if (!speedLabel.isNullOrBlank()) {
+                    if (isNotEmpty()) append(" • ")
+                    append(speedLabel).append(" speed")
+                }
+            }
+            val updatedSubs = if (stageDetail.isNotEmpty()) {
+                current.stageSubLabels + (activeStage to stageDetail)
+            } else {
+                current.stageSubLabels
+            }
             current.copy(
+                activeStage = activeStage,
                 stageLabel = stageLabel,
                 detailLabel = detailLabel,
+                stageSubLabels = updatedSubs,
                 stepProgress = stepProgress.coerceIn(0f, 1f),
                 overallProgress = overallProgress.coerceIn(0f, 1f),
                 speedLabel = speedLabel,
+                etaMs = etaMs,
                 elapsedMs = elapsedMs,
             )
         }
@@ -73,11 +108,14 @@ object JobStateBus {
         _snapshot.update { current ->
             current.copy(
                 status = JobStatus.COMPLETED,
+                activeStage = PipelineStage.PACKAGING_EXPORTING,
+                completedStages = PipelineStage.entries.toSet(),
                 stageLabel = "Completed",
                 detailLabel = "Saved ${exportedFiles.size} file(s) to $outputFolderLabel",
                 stepProgress = 1f,
                 overallProgress = 1f,
                 speedLabel = null,
+                etaMs = 0L,
                 errorMessage = null,
                 outputFolderLabel = outputFolderLabel,
                 exportedFiles = exportedFiles,
@@ -93,6 +131,7 @@ object JobStateBus {
                 stageLabel = "Cancelled",
                 detailLabel = "Temporary files cleaned up.",
                 speedLabel = null,
+                etaMs = null,
                 errorMessage = null,
                 elapsedMs = elapsedMs,
             )
@@ -106,6 +145,7 @@ object JobStateBus {
                 stageLabel = "Failed",
                 detailLabel = message,
                 speedLabel = null,
+                etaMs = null,
                 errorMessage = message,
                 elapsedMs = elapsedMs,
             )
