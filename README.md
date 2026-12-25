@@ -5,8 +5,8 @@ Offline Android app (`com.local.hlsstudio`) that converts local MP4 videos into 
 ## Download APK
 
 Grab the prebuilt signed `arm64-v8a` APK (`22 MB`, 16 KB page aligned, `minSdk 26`, `targetSdk 36`):
-- **[GitHub Releases (`v1.0.0`)](../../releases/tag/v1.0.0)** — recommended direct download
-- Or directly in this repo at [`release/LocalHLS-Studio-arm64-v8a.apk`](release/LocalHLS-Studio-arm64-v8a.apk)
+- **[Direct Download `LocalHLS-Studio-arm64-v8a.apk`](https://github.com/Samir2738/local-hls-studio/raw/main/release/LocalHLS-Studio-arm64-v8a.apk)**
+- Or browse the file at [`release/LocalHLS-Studio-arm64-v8a.apk`](release/LocalHLS-Studio-arm64-v8a.apk)
 
 ## Features & Pipeline (Zero Double Encoding)
 
