@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,7 +84,6 @@ import com.local.hlsstudio.ui.StudioUiState
 import com.local.hlsstudio.ui.theme.MonospaceTreeStyle
 import com.local.hlsstudio.ui.theme.StudioTheme
 import com.local.hlsstudio.ui.theme.TabularNumberStyle
-import java.util.Locale
 
 @Composable
 fun StudioScreen(
@@ -100,6 +100,9 @@ fun StudioScreen(
     onSelectMobileLadderHls: () -> Unit,
     onTogglePreviewZipExpanded: () -> Unit,
     onSetSettingsSheetOpen: (Boolean) -> Unit,
+    onSetAboutSheetOpen: (Boolean) -> Unit,
+    onAllowNotificationsFromRationale: () -> Unit,
+    onDismissNotificationRationale: () -> Unit,
     onSelectPreset: (EncodePreset) -> Unit,
     onSelectEncoderEngine: (EncoderEngine) -> Unit,
     onSelectSegmentDuration: (SegmentDuration) -> Unit,
@@ -131,10 +134,8 @@ fun StudioScreen(
         topBar = {
             StudioTopBar(
                 isDarkTheme = state.isDarkTheme,
-                cacheSizeBytes = state.cacheSizeBytes,
-                cacheEnabled = !state.isRunning && !state.isImporting,
                 onToggleTheme = onToggleDarkTheme,
-                onClearCache = onClearCacheClick,
+                onOpenAbout = { onSetAboutSheetOpen(true) },
             )
         },
         bottomBar = {
@@ -216,6 +217,19 @@ fun StudioScreen(
         )
     }
 
+    if (state.aboutSheetOpen) {
+        AboutBottomSheet(
+            onDismiss = { onSetAboutSheetOpen(false) },
+        )
+    }
+
+    if (state.notificationRationaleDialogOpen) {
+        NotificationRationaleDialog(
+            onAllow = onAllowNotificationsFromRationale,
+            onNotNow = onDismissNotificationRationale,
+        )
+    }
+
     if (state.cancelDialogOpen) {
         CancelConversionDialog(
             onConfirmCancel = onConfirmCancel,
@@ -227,84 +241,63 @@ fun StudioScreen(
 @Composable
 private fun StudioTopBar(
     isDarkTheme: Boolean,
-    cacheSizeBytes: Long,
-    cacheEnabled: Boolean,
     onToggleTheme: () -> Unit,
-    onClearCache: () -> Unit,
+    onOpenAbout: () -> Unit,
 ) {
     val c = StudioTheme.colors
     Surface(color = c.card) {
         Column(modifier = Modifier.statusBarsPadding()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
             ) {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 680.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(c.primary),
-                    )
-                    Text(
-                        text = "LocalHLS Studio",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = c.textPrimary,
-                    )
-                    PillBadge(
-                        text = "v1.2",
-                        containerColor = c.primaryContainer,
-                        contentColor = c.primary,
-                        tabular = true,
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Surface(
-                        color = c.elevated,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, c.cardBorder),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(enabled = cacheEnabled, onClick = onClearCache),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_delete),
-                                contentDescription = "Clear temp cache",
-                                tint = if (cacheSizeBytes > 0L) c.warning else c.textMuted,
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Cache: ${StorageUtils.formatBytes(cacheSizeBytes)}",
-                                style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                                color = c.textSecondary,
-                            )
-                        }
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(c.primary),
+                        )
+                        Text(
+                            text = "LocalHLS Studio",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = c.textPrimary,
+                        )
                     }
 
-                    IconButton(onClick = onToggleTheme, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            painter = painterResource(
-                                id = if (isDarkTheme) R.drawable.ic_light_mode else R.drawable.ic_dark_mode,
-                            ),
-                            contentDescription = if (isDarkTheme) "Switch to Light theme" else "Switch to Dark theme",
-                            tint = c.textSecondary,
-                            modifier = Modifier.size(20.dp),
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        IconButton(onClick = onToggleTheme, modifier = Modifier.size(38.dp)) {
+                            Icon(
+                                painter = painterResource(
+                                    id = if (isDarkTheme) R.drawable.ic_light_mode else R.drawable.ic_dark_mode,
+                                ),
+                                contentDescription = if (isDarkTheme) "Switch to Light theme" else "Switch to Dark theme",
+                                tint = c.textSecondary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        IconButton(onClick = onOpenAbout, modifier = Modifier.size(38.dp)) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_info),
+                                contentDescription = "About LocalHLS Studio",
+                                tint = c.textSecondary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -402,9 +395,14 @@ private fun StudioFormContent(
     onTogglePreviewZipExpanded: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
     Column(
         modifier = Modifier
-            .fillMaxSize()
+            .fillMaxWidth()
+            .widthIn(max = 680.dp)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -438,6 +436,7 @@ private fun StudioFormContent(
         )
 
         Spacer(modifier = Modifier.height(4.dp))
+    }
     }
 }
 
@@ -585,28 +584,14 @@ private fun SourceHeroCard(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             PillBadge(
-                text = "Detected: ${probe.detectedTier.label}",
+                text = probe.detectedTier.detectedBadgeLabel,
                 containerColor = c.primaryContainer,
                 contentColor = c.primary,
             )
-            PillBadge("${probe.displayWidth}×${probe.displayHeight}", c.elevated, c.textPrimary, tabular = true)
-            PillBadge(
-                String.format(Locale.US, "%.0f fps", probe.frameRate),
-                c.elevated,
-                c.textSecondary,
-                tabular = true,
-            )
-            PillBadge(StorageUtils.formatBytes(probe.fileSizeBytes), c.elevated, c.textSecondary, tabular = true)
-            PillBadge(probe.videoCodec.uppercase(Locale.ROOT), c.elevated, c.textSecondary)
-            if (probe.rotationDegrees != 0) {
-                PillBadge("${probe.rotationDegrees}°", c.elevated, c.textSecondary, tabular = true)
-            }
+            PillBadge(StorageUtils.formatBytes(probe.fileSizeBytes), c.elevated, c.textPrimary, tabular = true)
+            PillBadge(StorageUtils.formatDuration(probe.durationMs), c.elevated, c.textSecondary, tabular = true)
             if (probe.hasAudio) {
-                PillBadge(
-                    "${(probe.audioCodec ?: "Audio").uppercase(Locale.ROOT)} Audio",
-                    c.tealContainer,
-                    c.teal,
-                )
+                PillBadge("Has Audio", c.tealContainer, c.teal)
             } else {
                 PillBadge("No Audio", c.warningContainer, c.warning)
             }
@@ -624,7 +609,7 @@ private fun ImportingBannerCard(state: StudioUiState) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Importing video...",
+                text = "Preparing video...",
                 style = MaterialTheme.typography.titleMedium,
                 color = c.primary,
             )
@@ -669,7 +654,7 @@ private fun OutputIdentityCard(
     val c = StudioTheme.colors
     StudioCard {
         Text(
-            text = "Output Identity",
+            text = "Save As",
             style = MaterialTheme.typography.titleMedium,
             color = c.textPrimary,
         )
@@ -679,14 +664,14 @@ private fun OutputIdentityCard(
             onValueChange = onOutputIdChanged,
             enabled = !state.isRunning,
             singleLine = true,
-            label = { Text("Output Folder / Video ID") },
-            placeholder = { Text("vid-1") },
+            label = { Text("File or folder name (e.g., lecture-1)") },
+            placeholder = { Text("lecture-1") },
             trailingIcon = {
                 if (state.outputIdInput.isNotEmpty()) {
                     IconButton(onClick = onClearOutputId) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_close),
-                            contentDescription = "Clear Output ID",
+                            contentDescription = "Clear name",
                             tint = c.textMuted,
                             modifier = Modifier.size(18.dp),
                         )
@@ -709,7 +694,7 @@ private fun OutputIdentityCard(
         )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Downloads/LocalHLS/${state.effectiveOutputId}/",
+            text = "Saves to: Downloads/LocalHLS/${state.effectiveOutputId}/",
             style = MaterialTheme.typography.labelSmall,
             color = c.teal,
             maxLines = 1,
@@ -741,7 +726,7 @@ private fun ExportFormatsCard(
         )
         if (probe != null) {
             Text(
-                text = "Showing qualities up to source resolution (${probe.detectedTier.label}) — upscaling disabled.",
+                text = "Showing qualities up to your video's resolution (${probe.detectedTier.consumerName}) — no upscaling.",
                 style = MaterialTheme.typography.bodySmall,
                 color = c.textSecondary,
                 modifier = Modifier.padding(top = 2.dp),
@@ -773,9 +758,8 @@ private fun ExportFormatsCard(
                     quality.label
                 }
                 val cardSub = when {
-                    isStreamCopy -> "Copy"
                     quality == VideoQuality.SD_240 && probe != null -> "${probe.displayWidth}×${probe.displayHeight}"
-                    else -> "CRF ${quality.crf}"
+                    else -> quality.consumerName
                 }
 
                 Surface(
@@ -805,11 +789,11 @@ private fun ExportFormatsCard(
                             maxLines = 1,
                         )
                         if (isStreamCopy) {
-                            PillBadge("Copy", c.tealContainer, c.teal)
+                            PillBadge("Fast Copy", c.tealContainer, c.teal)
                         } else {
                             Text(
                                 text = cardSub,
-                                style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                                style = MaterialTheme.typography.labelSmall,
                                 color = c.textSecondary,
                                 maxLines = 1,
                             )
@@ -840,7 +824,7 @@ private fun ExportFormatsCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Re-encoding 2K/4K on mobile takes longer and uses more battery. Keep the screen unlocked or charger connected for long videos.",
+                        text = "Converting 2K or 4K on mobile takes longer and uses more battery. Keep your charger connected for long videos.",
                         style = MaterialTheme.typography.bodySmall,
                         color = c.warning,
                     )
@@ -852,7 +836,7 @@ private fun ExportFormatsCard(
         HorizontalDivider(color = c.cardBorder)
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Section B — Flat HLS Package (.zip)
+        // Section B — Streaming Package (HLS ZIP)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -860,13 +844,13 @@ private fun ExportFormatsCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Export HLS ZIP",
+                    text = "Streaming Package (HLS ZIP)",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = c.textPrimary,
                 )
                 Text(
-                    text = "Flat root • master.m3u8 + playlist-N.m3u8 + segment-N-001.ts",
+                    text = "Ready-to-upload adaptive streaming package (.zip)",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.textSecondary,
                 )
@@ -923,7 +907,7 @@ private fun ExportFormatsCard(
                             FfmpegCommandBuilder.canStreamCopyTier(probe, quality, state.forceAlignedKeyframesOnSource)
                         val label = buildString {
                             append(quality.displayChipLabel(probe))
-                            if (isStreamCopy) append(" • Copy")
+                            if (isStreamCopy) append(" • Fast Copy")
                         }
                         FilterChip(
                             selected = selected,
@@ -979,7 +963,7 @@ private fun ExportFormatsCard(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Preview ZIP Structure",
+                                    text = "Preview ZIP Contents",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = c.textPrimary,
@@ -1063,7 +1047,7 @@ private fun EncodingSettingsSummaryRow(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Encoding Settings",
+                    text = "Advanced Settings",
                     style = MaterialTheme.typography.titleMedium,
                     color = c.textPrimary,
                 )
@@ -1077,7 +1061,7 @@ private fun EncodingSettingsSummaryRow(
             }
             Icon(
                 painter = painterResource(id = R.drawable.ic_chevron_right),
-                contentDescription = "Open settings",
+                contentDescription = "Open advanced settings",
                 tint = c.textMuted,
                 modifier = Modifier.size(20.dp),
             )
@@ -1100,68 +1084,74 @@ private fun StickyConvertBar(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(color = c.cardBorder)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
             ) {
-                if (probe != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (lowSpace) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_warning),
-                                    contentDescription = null,
-                                    tint = c.warning,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                            }
-                            Text(
-                                text = "Est. needed (${state.requiredStorageMultiplierLabel}): ~${StorageUtils.formatBytes(state.recommendedDiskBytes)}",
-                                style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                                color = if (lowSpace) c.warning else c.textSecondary,
-                            )
-                        }
-                        Text(
-                            text = "Free: ${StorageUtils.formatBytes(state.freeStorageBytes)}",
-                            style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
-                            color = if (lowSpace) c.warning else c.success,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = onConvertClick,
-                    enabled = state.canConvert,
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = c.primary,
-                        contentColor = c.onPrimary,
-                        disabledContainerColor = c.elevated,
-                        disabledContentColor = c.textMuted,
-                    ),
+                        .widthIn(max = 680.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_play),
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Convert Video",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                    )
+                    if (probe != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (lowSpace) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_warning),
+                                        contentDescription = null,
+                                        tint = c.warning,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                }
+                                Text(
+                                    text = "Est. space needed: ~${StorageUtils.formatBytes(state.recommendedDiskBytes)}",
+                                    style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                                    color = if (lowSpace) c.warning else c.textSecondary,
+                                )
+                            }
+                            Text(
+                                text = "Free: ${StorageUtils.formatBytes(state.freeStorageBytes)}",
+                                style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                                color = if (lowSpace) c.warning else c.success,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onConvertClick,
+                        enabled = state.canConvert,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = c.primary,
+                            contentColor = c.onPrimary,
+                            disabledContainerColor = c.elevated,
+                            disabledContentColor = c.textMuted,
+                        ),
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_play),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Convert Video",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                        )
+                    }
                 }
             }
         }

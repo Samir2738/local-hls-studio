@@ -30,6 +30,7 @@ private val Context.studioDataStore: DataStore<Preferences> by preferencesDataSt
 object HistoryRepository {
     private val KEY_DARK_THEME = booleanPreferencesKey("dark_theme")
     private val KEY_EXPORT_HISTORY = stringPreferencesKey("export_history_json")
+    private val KEY_NOTIFICATION_RATIONALE_SHOWN = booleanPreferencesKey("notification_rationale_shown")
     private const val MAX_HISTORY_ENTRIES = 100
 
     fun darkThemeFlow(context: Context): Flow<Boolean> =
@@ -40,6 +41,17 @@ object HistoryRepository {
     suspend fun setDarkTheme(context: Context, isDark: Boolean) {
         context.applicationContext.studioDataStore.edit { prefs ->
             prefs[KEY_DARK_THEME] = isDark
+        }
+    }
+
+    fun notificationRationaleShownFlow(context: Context): Flow<Boolean> =
+        context.applicationContext.studioDataStore.data.map { prefs ->
+            prefs[KEY_NOTIFICATION_RATIONALE_SHOWN] ?: false
+        }
+
+    suspend fun markNotificationRationaleShown(context: Context) {
+        context.applicationContext.studioDataStore.edit { prefs ->
+            prefs[KEY_NOTIFICATION_RATIONALE_SHOWN] = true
         }
     }
 

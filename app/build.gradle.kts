@@ -1,7 +1,17 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+}
+
+// Optional Play Store upload keystore loaded from untracked keystore.properties.
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
 }
 
 android {
@@ -10,14 +20,15 @@ android {
     buildToolsVersion = "35.0.0"
 
     defaultConfig {
-        applicationId = "com.local.hlsstudio"
+        // Unique production application ID ready for Google Play Console.
+        applicationId = "io.github.samir2738.localhlsstudio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "1.3.0"
 
-        // Ship both 64-bit (arm64-v8a) and 32-bit NEON (armeabi-v7a) so the APK installs on
-        // both 64-bit phones and 32-bit Samsung/budget devices, while excluding x86_64 emulator libs.
+        // Ship both 64-bit (arm64-v8a) and 32-bit NEON (armeabi-v7a) so both modern
+        // 64-bit phones and 32-bit Samsung/budget devices are supported.
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -33,11 +44,21 @@ android {
             enableV2Signing = true
             enableV3Signing = true
         }
+        if (keystorePropertiesFile.exists()) {
+            create("release") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
     }
 
     buildTypes {
         debug {
-            applicationIdSuffix = ""
             isDebuggable = true
         }
         release {
@@ -47,9 +68,21 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // Signed with the local debug keystore for convenient personal-use sideloading.
-            // Replace with your own release keystore before distributing externally.
-            signingConfig = signingConfigs.getByName("debug")
+            // Uses production upload keystore when keystore.properties is present;
+            // falls back to local debug keystore for dev/sideload builds.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+        }
+    }
+
+    bundle {
+        abi {
+            enableSplit = true
+        }
+        language {
+            enableSplit = true
+        }
+        density {
+            enableSplit = true
         }
     }
 
@@ -103,11 +136,10 @@ dependencies {
 
     // -------------------------------------------------------------------------
     // FFmpeg Engine (behind com.local.hlsstudio.media.MediaEngine interface)
-    // Option A (Active default): Multi-ABI community fork on Maven Central
-    //   com.antonkarpenko:ffmpeg-kit-min-gpl:3.0.1 (GPL-3.0, libx264, FFmpeg 9.1,
-    //   arm64-v8a 16 KB aligned + armeabi-v7a NEON)
-    // Option B (Local AAR override): Place your own FFmpegKit AAR in app/libs/
-    //   and replace the line below.
+    // Current (GPL-3.0, includes libx264 + h264_mediacodec):
+    //   com.antonkarpenko:ffmpeg-kit-min-gpl:3.0.1
+    // Closed-source LGPL alternative (MediaCodec H.264 encode + FFmpeg HLS mux):
+    //   Swap to com.antonkarpenko:ffmpeg-kit-min:3.0.1 in gradle/libs.versions.toml
     // -------------------------------------------------------------------------
     implementation(libs.ffmpeg.kit.min.gpl)
 

@@ -3,6 +3,8 @@ package com.local.hlsstudio.ui.screen
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -68,13 +70,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.local.hlsstudio.BuildConfig
 import com.local.hlsstudio.R
 import com.local.hlsstudio.data.model.EncodePreset
+import com.local.hlsstudio.data.model.EncoderEngine
 import com.local.hlsstudio.data.model.HlsAudioMode
 import com.local.hlsstudio.data.model.SegmentDuration
 import com.local.hlsstudio.ui.StudioUiState
 import com.local.hlsstudio.ui.theme.StudioTheme
 import com.local.hlsstudio.ui.theme.TabularNumberStyle
+
+private const val PRIVACY_POLICY_URL =
+    "https://github.com/Samir2738/local-hls-studio/blob/main/PRIVACY_POLICY.md"
+private const val SOURCE_REPO_URL =
+    "https://github.com/Samir2738/local-hls-studio"
 
 @Composable
 fun StudioCard(
@@ -172,12 +181,12 @@ fun DashedVideoDropZone(
                 )
             }
             Text(
-                text = "Select MP4 Video",
+                text = "Select Video",
                 style = MaterialTheme.typography.titleMedium,
                 color = c.textPrimary,
             )
             Text(
-                text = "Pick a 720p MP4 from device storage",
+                text = "Choose an MP4 video from your device",
                 style = MaterialTheme.typography.bodySmall,
                 color = c.textSecondary,
             )
@@ -192,7 +201,7 @@ fun DashedVideoDropZone(
                 ),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
             ) {
-                Text("Browse Files", fontWeight = FontWeight.SemiBold)
+                Text("Choose Video", fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -203,7 +212,7 @@ fun FfmpegConsoleDrawer(
     logLines: List<String>,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
-    collapsedLabel: String = "Show Technical Logs",
+    collapsedLabel: String = "Technical Details",
     modifier: Modifier = Modifier,
 ) {
     val c = StudioTheme.colors
@@ -219,7 +228,7 @@ fun FfmpegConsoleDrawer(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = if (expanded) "Technical Logs (FFmpeg)" else collapsedLabel,
+                    text = if (expanded) "Technical Details" else collapsedLabel,
                     style = MaterialTheme.typography.titleMedium,
                     color = c.textPrimary,
                 )
@@ -236,14 +245,14 @@ fun FfmpegConsoleDrawer(
                     IconButton(
                         onClick = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("FFmpeg Logs", logLines.joinToString("\n")))
-                            Toast.makeText(context, "Copied ${logLines.size} log lines", Toast.LENGTH_SHORT).show()
+                            cm.setPrimaryClip(ClipData.newPlainText("Technical Details", logLines.joinToString("\n")))
+                            Toast.makeText(context, "Copied ${logLines.size} lines", Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.size(32.dp),
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_copy),
-                            contentDescription = "Copy Logs",
+                            contentDescription = "Copy details",
                             tint = c.textSecondary,
                             modifier = Modifier.size(16.dp),
                         )
@@ -282,7 +291,7 @@ fun FfmpegConsoleDrawer(
                 if (logLines.isEmpty()) {
                     Box(modifier = Modifier.padding(14.dp), contentAlignment = Alignment.CenterStart) {
                         Text(
-                            text = "FFmpeg output will appear here while encoding...",
+                            text = "Detailed processing logs will appear here while converting...",
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp,
                             color = c.textMuted,
@@ -312,7 +321,7 @@ fun EncodingSettingsBottomSheet(
     state: StudioUiState,
     onDismiss: () -> Unit,
     onSelectPreset: (EncodePreset) -> Unit,
-    onSelectEncoderEngine: (com.local.hlsstudio.data.model.EncoderEngine) -> Unit,
+    onSelectEncoderEngine: (EncoderEngine) -> Unit,
     onSelectSegmentDuration: (SegmentDuration) -> Unit,
     onSelectAudioMode: (HlsAudioMode) -> Unit,
     onToggleZeroPad: (Boolean) -> Unit,
@@ -342,7 +351,7 @@ fun EncodingSettingsBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Encoding Settings",
+                    text = "Advanced Settings",
                     style = MaterialTheme.typography.titleLarge,
                     color = c.textPrimary,
                 )
@@ -351,10 +360,50 @@ fun EncodingSettingsBottomSheet(
                 }
             }
 
-            // Encoder Engine (Software libx264 default vs Hardware MediaCodec)
+            // Conversion Speed
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Encoder Engine", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
-                com.local.hlsstudio.data.model.EncoderEngine.entries.forEach { engine ->
+                Text(
+                    text = if (state.encoderEngine == EncoderEngine.HARDWARE) {
+                        "Conversion Speed (Fallback)"
+                    } else {
+                        "Conversion Speed"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = c.textPrimary,
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    EncodePreset.entries.forEachIndexed { idx, preset ->
+                        SegmentedButton(
+                            selected = state.encodePreset == preset,
+                            onClick = { onSelectPreset(preset) },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = idx,
+                                count = EncodePreset.entries.size,
+                            ),
+                            colors = SegmentedButtonDefaults.colors(
+                                activeContainerColor = c.primaryContainer,
+                                activeContentColor = c.primary,
+                                inactiveContainerColor = c.elevated,
+                                inactiveContentColor = c.textSecondary,
+                                activeBorderColor = c.primary,
+                                inactiveBorderColor = c.cardBorder,
+                            ),
+                        ) {
+                            Text(preset.displayLabel, maxLines = 1, fontSize = 12.sp)
+                        }
+                    }
+                }
+                Text(
+                    text = state.encodePreset.helperText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.textSecondary,
+                )
+            }
+
+            // Encoder Mode
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Encoder Mode", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                EncoderEngine.entries.forEach { engine ->
                     val selected = state.encoderEngine == engine
                     Surface(
                         color = if (selected) c.primaryContainer else c.elevated,
@@ -381,49 +430,9 @@ fun EncodingSettingsBottomSheet(
                 }
             }
 
-            // Speed Preset (applies to libx264)
+            // Streaming Clip Length
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = if (state.encoderEngine == com.local.hlsstudio.data.model.EncoderEngine.HARDWARE) {
-                        "x264 Fallback Preset"
-                    } else {
-                        "Speed Preset"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = c.textPrimary,
-                )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    EncodePreset.entries.forEachIndexed { idx, preset ->
-                        SegmentedButton(
-                            selected = state.encodePreset == preset,
-                            onClick = { onSelectPreset(preset) },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = idx,
-                                count = EncodePreset.entries.size,
-                            ),
-                            colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = c.primaryContainer,
-                                activeContentColor = c.primary,
-                                inactiveContainerColor = c.elevated,
-                                inactiveContentColor = c.textSecondary,
-                                activeBorderColor = c.primary,
-                                inactiveBorderColor = c.cardBorder,
-                            ),
-                        ) {
-                            Text(preset.displayLabel, maxLines = 1)
-                        }
-                    }
-                }
-                Text(
-                    text = state.encodePreset.helperText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = c.textSecondary,
-                )
-            }
-
-            // HLS Segment Length
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("HLS Segment Length", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                Text("Streaming Clip Length", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentDuration.entries.forEachIndexed { idx, seg ->
                         SegmentedButton(
@@ -442,15 +451,30 @@ fun EncodingSettingsBottomSheet(
                                 inactiveBorderColor = c.cardBorder,
                             ),
                         ) {
-                            Text(seg.displayLabel, style = TabularNumberStyle)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(seg.displayLabel, style = TabularNumberStyle, maxLines = 1)
+                                if (seg == SegmentDuration.SIX) {
+                                    Text(
+                                        text = "Recommended",
+                                        fontSize = 9.sp,
+                                        lineHeight = 10.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+                Text(
+                    text = "6s (Recommended) balances smooth quality switching and fewer files.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.textSecondary,
+                )
             }
 
-            // HLS Audio Packaging
+            // Audio Packaging
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("HLS Audio Packaging", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                Text("Audio Packaging", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
                 HlsAudioMode.entries.forEach { mode ->
                     val selected = state.audioMode == mode
                     Surface(
@@ -470,9 +494,9 @@ fun EncodingSettingsBottomSheet(
                             )
                             Text(
                                 text = if (mode == HlsAudioMode.MUXED) {
-                                    "Audio + video inside each rendition (half the CDN/HTTP requests)."
+                                    "Keeps audio and video together in each stream for simpler hosting and faster loading."
                                 } else {
-                                    "Exports AAC audio once as playlist-1.m3u8; video renditions start at playlist-2.m3u8."
+                                    "Saves audio once as playlist-1.m3u8; video qualities start at playlist-2.m3u8."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = c.textSecondary,
@@ -484,7 +508,7 @@ fun EncodingSettingsBottomSheet(
 
             HorizontalDivider(color = c.cardBorder)
 
-            // Segment Numbering Toggle
+            // Segment Naming Toggle
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -492,16 +516,16 @@ fun EncodingSettingsBottomSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Zero-padded segments (001)",
+                        text = "Segment Naming",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = c.textPrimary,
                     )
                     Text(
                         text = if (state.zeroPadSegments) {
-                            "segment-1-001.ts, segment-1-002.ts (strict sort order)"
+                            "Zero-padded (001, 002) — stays sorted in file managers"
                         } else {
-                            "segment-1-1.ts, segment-1-2.ts (simple numbering)"
+                            "Simple (1, 2) — shorter segment filenames"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = c.textSecondary,
@@ -520,7 +544,7 @@ fun EncodingSettingsBottomSheet(
                 )
             }
 
-            // Force Aligned Keyframes on Source Quality Toggle
+            // Seamless Quality Switching Toggle
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -528,13 +552,13 @@ fun EncodingSettingsBottomSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Force aligned keyframes on Source Quality",
+                        text = "Seamless Quality Switching",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = c.textPrimary,
                     )
                     Text(
-                        text = "Re-encodes the top matching tier instead of instant copy for seamless HLS switching.",
+                        text = "Re-encodes original quality for smoother streaming transitions (slower).",
                         style = MaterialTheme.typography.bodySmall,
                         color = c.textSecondary,
                     )
@@ -555,6 +579,228 @@ fun EncodingSettingsBottomSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AboutBottomSheet(
+    onDismiss: () -> Unit,
+) {
+    val c = StudioTheme.colors
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    fun openExternalUrl(url: String) {
+        val opened = runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            context.startActivity(intent)
+        }.isSuccess
+        if (!opened) {
+            Toast.makeText(context, "No browser app found to open link.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = c.card,
+        contentColor = c.textPrimary,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(c.primary),
+                    )
+                    Text(
+                        text = "LocalHLS Studio",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = c.textPrimary,
+                    )
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Close", color = c.primary, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Text(
+                text = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.labelMedium.merge(TabularNumberStyle),
+                color = c.textSecondary,
+            )
+
+            Text(
+                text = "Convert MP4 videos into multiple quality files and adaptive streaming ZIP packages 100% locally on your device. No internet access, no accounts, and no tracking.",
+                style = MaterialTheme.typography.bodySmall,
+                color = c.textSecondary,
+            )
+
+            HorizontalDivider(color = c.cardBorder)
+
+            // Privacy Policy & Source links
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AboutLinkRow(
+                    title = "Privacy Policy",
+                    subtitle = "100% offline processing — no data collected or shared",
+                    onClick = { openExternalUrl(PRIVACY_POLICY_URL) },
+                )
+                AboutLinkRow(
+                    title = "Source Code & Support",
+                    subtitle = "github.com/Samir2738/local-hls-studio",
+                    onClick = { openExternalUrl(SOURCE_REPO_URL) },
+                )
+            }
+
+            HorizontalDivider(color = c.cardBorder)
+
+            // Open-Source Licenses
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Open-Source Licenses",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = c.textPrimary,
+                )
+                LicenseItem(
+                    name = "FFmpeg / FFmpegKit (ffmpeg-kit-min-gpl 3.0.1)",
+                    license = "GPL-3.0 / LGPL-3.0 • Video & audio processing engine (com.antonkarpenko:ffmpeg-kit-min-gpl)",
+                )
+                LicenseItem(
+                    name = "x264",
+                    license = "GPL-2.0+ • Software H.264 video encoder bundled inside ffmpeg-kit-min-gpl",
+                )
+                LicenseItem(
+                    name = "AndroidX Jetpack Compose, Material 3, DataStore, Lifecycle & Core",
+                    license = "Apache License 2.0",
+                )
+                LicenseItem(
+                    name = "Kotlin & Kotlin Coroutines",
+                    license = "Apache License 2.0",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutLinkRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val c = StudioTheme.colors
+    Surface(
+        color = c.elevated,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, c.cardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.textPrimary,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.textSecondary,
+                )
+            }
+            Icon(
+                painter = painterResource(id = R.drawable.ic_chevron_right),
+                contentDescription = "Open $title",
+                tint = c.textMuted,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LicenseItem(name: String, license: String) {
+    val c = StudioTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(c.elevated)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = name,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = c.textPrimary,
+        )
+        Text(
+            text = license,
+            style = MaterialTheme.typography.labelSmall,
+            color = c.textSecondary,
+        )
+    }
+}
+
+@Composable
+fun NotificationRationaleDialog(
+    onAllow: () -> Unit,
+    onNotNow: () -> Unit,
+) {
+    val c = StudioTheme.colors
+    AlertDialog(
+        onDismissRequest = onNotNow,
+        containerColor = c.card,
+        title = { Text("Allow Conversion Notifications?", color = c.textPrimary) },
+        text = {
+            Text(
+                "Notifications let you see live conversion progress and cancel anytime while LocalHLS Studio works in the background.",
+                color = c.textSecondary,
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onAllow,
+                colors = ButtonDefaults.buttonColors(containerColor = c.primary, contentColor = c.onPrimary),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text("Allow")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onNotNow,
+                border = BorderStroke(1.dp, c.cardBorder),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text("Not Now", color = c.textPrimary)
+            }
+        },
+    )
+}
+
 @Composable
 fun CancelConversionDialog(
     onConfirmCancel: () -> Unit,
@@ -567,7 +813,7 @@ fun CancelConversionDialog(
         title = { Text("Cancel Conversion?", color = c.textPrimary) },
         text = {
             Text(
-                "Stop conversion and clean temporary files? Partial outputs will be discarded.",
+                "Stop conversion and clean up temporary files? Partial outputs will be discarded.",
                 color = c.textSecondary,
             )
         },

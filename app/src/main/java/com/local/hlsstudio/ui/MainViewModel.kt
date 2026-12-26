@@ -76,6 +76,9 @@ data class StudioUiState(
     val forceAlignedKeyframesOnSource: Boolean = false,
     val previewZipExpanded: Boolean = false,
     val settingsSheetOpen: Boolean = false,
+    val aboutSheetOpen: Boolean = false,
+    val notificationRationaleShown: Boolean = false,
+    val notificationRationaleDialogOpen: Boolean = false,
     val logExpanded: Boolean = false,
     val cancelDialogOpen: Boolean = false,
     val history: List<ExportHistoryEntry> = emptyList(),
@@ -139,9 +142,9 @@ data class StudioUiState(
 
     val settingsSummaryText: String
         get() = if (encoderEngine == EncoderEngine.HARDWARE) {
-            "${encoderEngine.shortLabel} • ${segmentDuration.displayLabel} • ${audioMode.shortLabel}"
+            "Hardware accelerated • ${segmentDuration.displayLabel} clips • ${audioMode.shortLabel}"
         } else {
-            "${encodePreset.displayLabel} • ${encoderEngine.shortLabel} • ${segmentDuration.displayLabel} • ${audioMode.shortLabel}"
+            "${encodePreset.displayLabel} speed • ${segmentDuration.displayLabel} clips • ${audioMode.shortLabel}"
         }
 }
 
@@ -159,6 +162,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             HistoryRepository.darkThemeFlow(appContext).collect { isDark ->
                 _uiState.update { it.copy(isDarkTheme = isDark) }
+            }
+        }
+
+        viewModelScope.launch {
+            HistoryRepository.notificationRationaleShownFlow(appContext).collect { shown ->
+                _uiState.update { it.copy(notificationRationaleShown = shown) }
             }
         }
 
@@ -266,7 +275,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     probe = null,
                     isImporting = true,
                     importProgress = 0f,
-                    importStatusText = "Copying to local workspace...",
+                    importStatusText = "Preparing your video...",
                     importError = null,
                 )
             }
@@ -295,7 +304,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         importProgress = 1f,
-                        importStatusText = "Detecting source resolution & extracting preview...",
+                        importStatusText = "Reading video details & preview...",
                     )
                 }
 
@@ -436,6 +445,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(settingsSheetOpen = open) }
     }
 
+    fun setAboutSheetOpen(open: Boolean) {
+        _uiState.update { it.copy(aboutSheetOpen = open) }
+    }
+
+    fun setNotificationRationaleDialogOpen(open: Boolean) {
+        _uiState.update { it.copy(notificationRationaleDialogOpen = open) }
+    }
+
+    fun markNotificationRationaleShown() {
+        _uiState.update { it.copy(notificationRationaleShown = true, notificationRationaleDialogOpen = false) }
+        viewModelScope.launch {
+            HistoryRepository.markNotificationRationaleShown(appContext)
+        }
+    }
+
     fun toggleLogExpanded() {
         _uiState.update { it.copy(logExpanded = !it.logExpanded) }
     }
@@ -457,11 +481,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val outputId = state.effectiveOutputId
 
         if (jobId == null || inputPath == null || probe == null) {
-            showMessage("Please pick an MP4 video first.")
+            showMessage("Please choose a video first.")
             return
         }
         if (state.mp4Qualities.isEmpty() && !(state.exportHlsZip && state.hlsQualities.isNotEmpty())) {
-            showMessage("Select at least one MP4 output or HLS quality.")
+            showMessage("Select at least one MP4 quality or streaming package.")
             return
         }
         if (state.isRunning) {
@@ -519,7 +543,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearTempCache() {
         if (_uiState.value.isRunning) {
-            showMessage("Cancel the active conversion before clearing temp cache.")
+            showMessage("Cancel the active conversion before clearing temporary files.")
             return
         }
         importJob?.cancel()
@@ -544,9 +568,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     cacheSizeBytes = 0L,
                     freeStorageBytes = freeBytes,
                     toastMessage = if (freed > 0L) {
-                        "Cleared ${StorageUtils.formatBytes(freed)} of temp cache."
+                        "Cleared ${StorageUtils.formatBytes(freed)} of temporary files."
                     } else {
-                        "Temp cache is already clean."
+                        "Temporary files are already clean."
                     },
                 )
             }

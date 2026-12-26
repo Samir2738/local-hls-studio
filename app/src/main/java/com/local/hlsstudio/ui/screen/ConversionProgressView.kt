@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,39 +62,45 @@ fun ConversionProgressView(
     val live = state.liveJob
     val scrollState = rememberScrollState()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        when (live.status) {
-            JobStatus.COMPLETED -> CompletionSummaryCard(
-                state = state,
-                onDoneNewVideo = onDoneNewVideo,
-                onOpenExports = onOpenExports,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 680.dp)
+                .verticalScroll(scrollState)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            when (live.status) {
+                JobStatus.COMPLETED -> CompletionSummaryCard(
+                    state = state,
+                    onDoneNewVideo = onDoneNewVideo,
+                    onOpenExports = onOpenExports,
+                )
+
+                JobStatus.CANCELLED, JobStatus.FAILED -> TerminalErrorCard(
+                    state = state,
+                    onDoneNewVideo = onDoneNewVideo,
+                )
+
+                else -> ActiveConversionCard(
+                    state = state,
+                    onRequestCancel = onRequestCancel,
+                )
+            }
+
+            FfmpegConsoleDrawer(
+                logLines = live.logLines,
+                expanded = state.logExpanded,
+                onToggleExpanded = onToggleLogExpanded,
+                collapsedLabel = "Technical Details",
             )
 
-            JobStatus.CANCELLED, JobStatus.FAILED -> TerminalErrorCard(
-                state = state,
-                onDoneNewVideo = onDoneNewVideo,
-            )
-
-            else -> ActiveConversionCard(
-                state = state,
-                onRequestCancel = onRequestCancel,
-            )
+            Spacer(modifier = Modifier.height(8.dp))
         }
-
-        FfmpegConsoleDrawer(
-            logLines = live.logLines,
-            expanded = state.logExpanded,
-            onToggleExpanded = onToggleLogExpanded,
-            collapsedLabel = "Show Technical Logs",
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
     }
 }
 
@@ -157,7 +164,7 @@ private fun ActiveConversionCard(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "Elapsed ${StorageUtils.formatDurationHuman(live.elapsedMs)}" +
-                        (live.etaMs?.let { " • ETA ${StorageUtils.formatDurationHuman(it)}" } ?: " • Calculating ETA..."),
+                        (live.etaMs?.let { " • ~${StorageUtils.formatDurationHuman(it)} left" } ?: " • Estimating time left..."),
                     style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
                     color = c.textSecondary,
                 )
@@ -344,7 +351,7 @@ private fun CompletionSummaryCard(
                 color = c.textPrimary,
             )
             Text(
-                text = "Completed in ${StorageUtils.formatDurationHuman(live.elapsedMs)} • Temp cache cleaned",
+                text = "Completed in ${StorageUtils.formatDurationHuman(live.elapsedMs)} • Temporary files cleaned",
                 style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle),
                 color = c.textSecondary,
                 modifier = Modifier.padding(top = 2.dp),

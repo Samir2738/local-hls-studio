@@ -167,7 +167,7 @@ class ConversionForegroundService : Service() {
 
         fun elapsedMs() = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(0L)
 
-        JobStateBus.beginJob(request.jobId, request.outputId, "Inspecting video...")
+        JobStateBus.beginJob(request.jobId, request.outputId, "Reading video details...")
         acquireWakeLock()
 
         try {
@@ -175,7 +175,7 @@ class ConversionForegroundService : Service() {
             // Stage 1: Inspecting Video & Dynamic Storage Check (3x or 4x for 2K/4K re-encode)
             // -----------------------------------------------------------------
             if (!inputFile.exists() || inputFile.length() <= 0L) {
-                throw IllegalStateException("Input file not found in temp cache. Please pick the MP4 again.")
+                throw IllegalStateException("Could not read the selected video. Please choose it again.")
             }
 
             val stepAQualities = request.stepAQualities
@@ -194,15 +194,19 @@ class ConversionForegroundService : Service() {
             }
             if (freeBytes < request.probe.fileSizeBytes) {
                 throw IllegalStateException(
-                    "Insufficient storage: ${StorageUtils.formatBytes(freeBytes)} free, need at least ${StorageUtils.formatBytes(request.probe.fileSizeBytes)}.",
+                    "Not enough storage space: ${StorageUtils.formatBytes(freeBytes)} free, need at least ${StorageUtils.formatBytes(request.probe.fileSizeBytes)}.",
                 )
             }
 
-            val inspectSummary = "Detected ${request.probe.detectedTier.label} (${request.probe.displayWidth}×${request.probe.displayHeight}) • ${
+            val inspectSummary = "${request.probe.detectedTier.detectedBadgeLabel} • ${
                 StorageUtils.formatBytes(request.probe.fileSizeBytes)
             }"
             JobStateBus.markStageCompleted(PipelineStage.INSPECTING, inspectSummary)
-            JobStateBus.appendLog("[Inspect] $inspectSummary")
+            JobStateBus.appendLog(
+                "[Inspect] Detected ${request.probe.detectedTier.label} (${request.probe.displayWidth}×${request.probe.displayHeight}) • ${
+                    StorageUtils.formatBytes(request.probe.fileSizeBytes)
+                }",
+            )
 
             val weights = buildStageWeights(request, stepAQualities, hlsQualities)
             val totalWeight = weights.total.coerceAtLeast(1f)
@@ -263,12 +267,17 @@ class ConversionForegroundService : Service() {
                 val outFile = File(workDir, "${request.outputId}_${quality.fileSuffix}.mp4")
 
                 val stageLabel = if (isStreamCopy) {
-                    "Copying ${quality.label}..."
+                    "Fast copy ${quality.label}..."
                 } else {
-                    "Encoding ${quality.label}..."
+                    "Converting ${quality.label}..."
                 }
                 val preferHw = !isStreamCopy && request.encoderEngine == EncoderEngine.HARDWARE
                 val modeDetail = when {
+                    isStreamCopy -> "Instant copy"
+                    preferHw -> "Hardware accelerated"
+                    else -> "${request.encodePreset.displayLabel} speed"
+                }
+                val techMode = when {
                     isStreamCopy -> "Stream copy (-c copy)"
                     preferHw -> "MediaCodec H.264"
                     else -> "libx264 ${request.encodePreset.ffmpegName}"
@@ -284,7 +293,7 @@ class ConversionForegroundService : Service() {
                     useHardwareEncoder = preferHw,
                 )
 
-                JobStateBus.appendLog("[Step A] $stageLabel ($modeDetail)")
+                JobStateBus.appendLog("[Step A] $stageLabel ($techMode)")
                 JobStateBus.appendLog("ffmpeg ${primaryCmd.joinToString(" ")}")
                 report(PipelineStage.ENCODING_MP4, stageLabel, modeDetail, 0f, stageWeight, forceNotify = true)
 
@@ -316,7 +325,7 @@ class ConversionForegroundService : Service() {
                     JobStateBus.appendLog(
                         "[Fallback] h264_mediacodec failed on ${quality.label} (code ${result.returnCode}); retrying with libx264...",
                     )
-                    val fallbackDetail = "libx264 fallback (${request.encodePreset.ffmpegName})"
+                    val fallbackDetail = "Standard mode (${request.encodePreset.displayLabel} speed)"
                     val fallbackCmd = FfmpegCommandBuilder.buildMp4Command(
                         inputPath = inputFile.absolutePath,
                         outputPath = outFile.absolutePath,
@@ -355,7 +364,8 @@ class ConversionForegroundService : Service() {
                 if (!result.isSuccess || !outFile.exists() || outFile.length() <= 0L) {
                     val hint = result.failStackTrace?.take(240)
                         ?: result.lastLogs.lineSequence().lastOrNull().orEmpty()
-                    throw IllegalStateException("FFmpeg failed during $stageLabel (code ${result.returnCode}). $hint")
+                    JobStateBus.appendLog("[Error] Step A ${quality.label} failed (code ${result.returnCode}): $hint")
+                    throw IllegalStateException("Could not finish converting ${quality.label}. Open Technical Details for more information.")
                 }
 
                 stepAOutputs[quality] = outFile
@@ -402,10 +412,10 @@ class ConversionForegroundService : Service() {
                         zeroPadSegments = request.zeroPadSegments,
                     )
 
-                    val stageLabel = "Slicing audio ($audioPlaylistName)..."
-                    JobStateBus.appendLog("[Step B] $stageLabel")
+                    val stageLabel = "Preparing audio track..."
+                    JobStateBus.appendLog("[Step B] Slicing audio ($audioPlaylistName)...")
                     JobStateBus.appendLog("ffmpeg ${audioCmd.joinToString(" ")}")
-                    report(PipelineStage.SLICING_HLS, stageLabel, "Demuxed AAC • zero re-encode", 0f, weights.stepBAudio, forceNotify = true)
+                    report(PipelineStage.SLICING_HLS, stageLabel, "Separate audio • instant split", 0f, weights.stepBAudio, forceNotify = true)
 
                     val audioResult = mediaEngine.execute(
                         arguments = audioCmd,
@@ -416,7 +426,7 @@ class ConversionForegroundService : Service() {
                             } else {
                                 0f
                             }
-                            report(PipelineStage.SLICING_HLS, stageLabel, "Demuxed AAC • zero re-encode", ratio, weights.stepBAudio)
+                            report(PipelineStage.SLICING_HLS, stageLabel, "Separate audio • instant split", ratio, weights.stepBAudio)
                         },
                     )
                     if (audioResult.isCancelled || cancelledByUser.get() || timedOut.get()) {
@@ -424,7 +434,8 @@ class ConversionForegroundService : Service() {
                     }
                     val audioPlaylistFile = File(hlsRootDir, audioPlaylistName)
                     if (!audioResult.isSuccess || !audioPlaylistFile.exists()) {
-                        throw IllegalStateException("Demuxed audio slicing failed (code ${audioResult.returnCode}).")
+                        JobStateBus.appendLog("[Error] Audio slicing failed (code ${audioResult.returnCode})")
+                        throw IllegalStateException("Could not prepare the separate audio track. Open Technical Details for more information.")
                     }
                     HlsManifestGenerator.normalizeMediaPlaylistFile(audioPlaylistFile)
                     demuxedAudioPlaylistName = audioPlaylistName
@@ -434,14 +445,14 @@ class ConversionForegroundService : Service() {
                 for (quality in hlsQualities) {
                     ensureActiveOrCancelled()
                     val mp4File = stepAOutputs[quality]
-                        ?: throw IllegalStateException("Missing Step A output for HLS ${quality.label}")
+                        ?: throw IllegalStateException("Missing converted video for ${quality.label}.")
                     val playlistIndex = nextPlaylistIndex++
                     val playlistFileName = "playlist-$playlistIndex.m3u8"
                     val stageWeight = weights.stepB[quality] ?: 1f
-                    val stageLabel = "Slicing playlist-$playlistIndex (${quality.label})..."
+                    val stageLabel = "Preparing ${quality.label} stream..."
                     val includeAudioInVariant = !request.useDemuxedAudio && request.probe.hasAudio
-                    val modeLabel = if (request.useDemuxedAudio) "Video-only" else if (includeAudioInVariant) "Muxed A+V" else "Video-only"
-                    val detail = "$modeLabel • ${request.segmentDuration.seconds}s • start #1"
+                    val modeLabel = if (request.useDemuxedAudio) "Video only" else if (includeAudioInVariant) "Combined audio" else "Video only"
+                    val detail = "${request.segmentDuration.seconds}s clips • $modeLabel"
 
                     val probedOutput = probeHelper.probe(mp4File.absolutePath).getOrElse { request.probe }
                     val sliceCmd = FfmpegCommandBuilder.buildHlsSliceCommand(
@@ -453,7 +464,7 @@ class ConversionForegroundService : Service() {
                         zeroPadSegments = request.zeroPadSegments,
                     )
 
-                    JobStateBus.appendLog("[Step B] $stageLabel")
+                    JobStateBus.appendLog("[Step B] Slicing $playlistFileName (${quality.label})")
                     JobStateBus.appendLog("ffmpeg ${sliceCmd.joinToString(" ")}")
                     report(PipelineStage.SLICING_HLS, stageLabel, detail, 0f, stageWeight, forceNotify = true)
 
@@ -475,7 +486,8 @@ class ConversionForegroundService : Service() {
                     }
                     val playlistFile = File(hlsRootDir, playlistFileName)
                     if (!result.isSuccess || !playlistFile.exists()) {
-                        throw IllegalStateException("HLS slicing failed for ${quality.label} (code ${result.returnCode}).")
+                        JobStateBus.appendLog("[Error] HLS slicing failed for ${quality.label} (code ${result.returnCode})")
+                        throw IllegalStateException("Could not prepare streaming segments for ${quality.label}. Open Technical Details for more information.")
                     }
 
                     HlsManifestGenerator.normalizeMediaPlaylistFile(playlistFile)
@@ -503,7 +515,7 @@ class ConversionForegroundService : Service() {
                 JobStateBus.appendLog("[Step B] Generated master.m3u8 (${masterFile.length()} B), $totalFlatFiles flat files")
                 JobStateBus.markStageCompleted(
                     PipelineStage.SLICING_HLS,
-                    "$totalFlatFiles flat files (${if (request.useDemuxedAudio) "demuxed" else "muxed"})",
+                    "$totalFlatFiles streaming file(s) ready",
                 )
 
                 // -------------------------------------------------------------
@@ -512,9 +524,9 @@ class ConversionForegroundService : Service() {
                 ensureActiveOrCancelled()
                 val targetZip = File(workDir, "${request.outputId}_hls.zip")
                 val zipWeight = weights.stepC
-                val zipStage = "Packaging ${targetZip.name}..."
+                val zipStage = "Creating ZIP package..."
                 JobStateBus.appendLog("[Step C] Creating flat stored ZIP: ${targetZip.name}")
-                report(PipelineStage.PACKAGING_EXPORTING, zipStage, "NO_COMPRESSION • 64 KB buffers", 0f, zipWeight, forceNotify = true)
+                report(PipelineStage.PACKAGING_EXPORTING, zipStage, "Packaging streaming files...", 0f, zipWeight, forceNotify = true)
 
                 ZipPackager.zipDirectoryFlat(
                     sourceDir = hlsRootDir,
@@ -535,7 +547,7 @@ class ConversionForegroundService : Service() {
                 JobStateBus.appendLog("[Step C] ZIP ready (${StorageUtils.formatBytes(targetZip.length())})")
                 targetZip
             } else {
-                JobStateBus.markStageCompleted(PipelineStage.SLICING_HLS, "Skipped (MP4 only)")
+                JobStateBus.markStageCompleted(PipelineStage.SLICING_HLS, "Not selected (MP4 only)")
                 null
             }
 
@@ -564,7 +576,7 @@ class ConversionForegroundService : Service() {
 
             for ((srcFile, targetName, mimeType) in filesToExport) {
                 ensureActiveOrCancelled()
-                val stage = "Exporting to Downloads..."
+                val stage = "Saving files to Downloads..."
                 JobStateBus.appendLog("[Step D] Saving $targetName")
                 val info = MediaStoreExporter.exportFile(
                     context = this@ConversionForegroundService,

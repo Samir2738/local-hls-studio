@@ -2,13 +2,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Background processing & WakeLock -->
+    <!-- Background media conversion & WakeLock (zero INTERNET permission — 100% offline) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Scoped strictly to Android 14 (API 34) before mediaProcessing was introduced in API 35 -->
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"
+        android:maxSdkVersion="34" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- Android 13+ notification runtime permission for foreground progress updates -->
+    <!-- Optional Android 13+ notification permission for conversion progress & cancel button -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Legacy public Downloads write fallback strictly limited to Android 8.0–9 (API 26–28) -->
@@ -20,6 +23,7 @@
         android:name=".LocalHlsApp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:largeHeap="false"
@@ -40,8 +44,8 @@
         </activity>
 
         <!--
-            Android 15+ uses mediaProcessing; Android 14 falls back to dataSync.
-            The service passes the matching single type constant at runtime in startForeground().
+            Uses mediaProcessing on Android 15/16+ (API 35+); falls back to dataSync only on Android 14 (API 34)
+            where FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING did not exist yet.
         -->
         <service
             android:name=".service.ConversionForegroundService"

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.local.hlsstudio.R
@@ -74,47 +76,55 @@ fun ExportsScreen(
     var inspectedEntry by remember { mutableStateOf<ExportHistoryEntry?>(null) }
     var deleteTarget by remember { mutableStateOf<ExportHistoryEntry?>(null) }
 
-    LazyColumn(
+    Box(
         modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 680.dp),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Storage Maintenance Card
-        item {
-            StudioCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Temp Cache",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = c.textPrimary,
-                        )
-                        Text(
-                            text = "${StorageUtils.formatBytes(state.cacheSizeBytes)} in cacheDir/work/",
-                            style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle),
-                            color = c.textSecondary,
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = onClearTempCache,
-                        enabled = !state.isRunning && !state.isImporting,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = c.elevated,
-                            contentColor = c.textPrimary,
-                        ),
+        // Auto-hide Temporary Files card when no temporary storage is used
+        if (state.cacheSizeBytes > 0L) {
+            item {
+                StudioCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_delete),
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Clear Temp Cache")
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Temporary Files",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = c.textPrimary,
+                            )
+                            Text(
+                                text = "${StorageUtils.formatBytes(state.cacheSizeBytes)} used",
+                                style = MaterialTheme.typography.bodySmall.merge(TabularNumberStyle),
+                                color = c.textSecondary,
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = onClearTempCache,
+                            enabled = !state.isRunning && !state.isImporting,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = c.elevated,
+                                contentColor = c.textPrimary,
+                            ),
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_delete),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Clean Up")
+                        }
                     }
                 }
             }
@@ -151,9 +161,10 @@ fun ExportsScreen(
                             color = c.textPrimary,
                         )
                         Text(
-                            text = "Completed MP4 files and flat HLS ZIP packages will appear here for quick sharing and cleanup.",
+                            text = "Converted MP4 videos and streaming ZIP packages will appear here for easy sharing.",
                             style = MaterialTheme.typography.bodySmall,
                             color = c.textSecondary,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
@@ -262,6 +273,7 @@ fun ExportsScreen(
                 }
             }
         }
+    }
     }
 
     // View Files Bottom Sheet

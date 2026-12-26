@@ -77,14 +77,9 @@ class MainActivity : ComponentActivity() {
                     onSelectMobileLadderHls = viewModel::selectMobileLadderHls,
                     onTogglePreviewZipExpanded = viewModel::togglePreviewZipExpanded,
                     onSetSettingsSheetOpen = viewModel::setSettingsSheetOpen,
-                    onSelectPreset = viewModel::selectEncodePreset,
-                    onSelectEncoderEngine = viewModel::selectEncoderEngine,
-                    onSelectSegmentDuration = viewModel::selectSegmentDuration,
-                    onSelectAudioMode = viewModel::selectAudioMode,
-                    onToggleZeroPad = viewModel::toggleZeroPadSegments,
-                    onToggleForceAlignedOnSource = viewModel::toggleForceAlignedKeyframesOnSource,
-                    onToggleLogExpanded = viewModel::toggleLogExpanded,
-                    onConvertClick = {
+                    onSetAboutSheetOpen = viewModel::setAboutSheetOpen,
+                    onAllowNotificationsFromRationale = {
+                        viewModel.markNotificationRationaleShown()
                         val needed = mutableListOf<String>()
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             val granted = ContextCompat.checkSelfPermission(
@@ -93,18 +88,46 @@ class MainActivity : ComponentActivity() {
                             ) == PackageManager.PERMISSION_GRANTED
                             if (!granted) needed.add(Manifest.permission.POST_NOTIFICATIONS)
                         }
-                        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
-                            val granted = ContextCompat.checkSelfPermission(
-                                this@MainActivity,
-                                Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (!granted) needed.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                        }
-
                         if (needed.isNotEmpty()) {
                             permissionsLauncher.launch(needed.toTypedArray())
                         } else {
                             viewModel.startConversion()
+                        }
+                    },
+                    onDismissNotificationRationale = {
+                        viewModel.markNotificationRationaleShown()
+                        viewModel.startConversion()
+                    },
+                    onSelectPreset = viewModel::selectEncodePreset,
+                    onSelectEncoderEngine = viewModel::selectEncoderEngine,
+                    onSelectSegmentDuration = viewModel::selectSegmentDuration,
+                    onSelectAudioMode = viewModel::selectAudioMode,
+                    onToggleZeroPad = viewModel::toggleZeroPadSegments,
+                    onToggleForceAlignedOnSource = viewModel::toggleForceAlignedKeyframesOnSource,
+                    onToggleLogExpanded = viewModel::toggleLogExpanded,
+                    onConvertClick = {
+                        val needsNotifications = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(
+                                this@MainActivity,
+                                Manifest.permission.POST_NOTIFICATIONS,
+                            ) != PackageManager.PERMISSION_GRANTED
+
+                        val needsLegacyStorage = Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+                            ContextCompat.checkSelfPermission(
+                                this@MainActivity,
+                                Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                            ) != PackageManager.PERMISSION_GRANTED
+
+                        when {
+                            needsNotifications && !uiState.notificationRationaleShown -> {
+                                viewModel.setNotificationRationaleDialogOpen(true)
+                            }
+                            needsLegacyStorage -> {
+                                permissionsLauncher.launch(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE))
+                            }
+                            else -> {
+                                viewModel.startConversion()
+                            }
                         }
                     },
                     onSetCancelDialogOpen = viewModel::setCancelDialogOpen,

@@ -28,7 +28,7 @@ object JobStateBus {
             outputId = outputId,
             activeStage = PipelineStage.INSPECTING,
             completedStages = emptySet(),
-            stageSubLabels = mapOf(PipelineStage.INSPECTING to "Verifying staged MP4 & free storage..."),
+            stageSubLabels = mapOf(PipelineStage.INSPECTING to "Checking video & available storage..."),
             stageLabel = initialStage,
             overallProgress = 0f,
             stepProgress = 0f,

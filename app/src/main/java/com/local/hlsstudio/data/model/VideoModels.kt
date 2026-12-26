@@ -136,6 +136,28 @@ enum class VideoQuality(
         workWeight = 14f,
     );
 
+    val consumerName: String
+        get() = when (this) {
+            UHD_4K -> "4K"
+            QHD_1440 -> "2K"
+            FHD_1080 -> "Full HD"
+            HD_720 -> "HD"
+            SD_480 -> "Standard"
+            SD_360 -> "Small"
+            SD_240 -> "Original"
+        }
+
+    val detectedBadgeLabel: String
+        get() = when (this) {
+            UHD_4K -> "4K (2160p)"
+            QHD_1440 -> "2K (1440p)"
+            FHD_1080 -> "1080p Full HD"
+            HD_720 -> "720p HD"
+            SD_480 -> "480p Standard"
+            SD_360 -> "360p Small"
+            SD_240 -> "Original"
+        }
+
     fun h264LevelForFps(fps: Double): Int =
         if (fps > 30.5) highFpsH264Level else baseH264Level
 
@@ -186,9 +208,9 @@ enum class EncodePreset(
     val displayLabel: String,
     val helperText: String,
 ) : Serializable {
-    ULTRAFAST("ultrafast", "Ultrafast", "Fastest encode & lowest heat; slightly larger files."),
-    VERYFAST("veryfast", "Veryfast", "Balanced speed and compression for most videos."),
-    FAST("fast", "Fast", "Smallest files & sharpest text; takes longer and uses more battery."),
+    ULTRAFAST("ultrafast", "Fastest", "Quickest conversion with the lowest battery use; slightly larger files."),
+    VERYFAST("veryfast", "Balanced", "Good mix of conversion speed and file size for everyday videos."),
+    FAST("fast", "Best Quality", "Smallest files and sharpest text; takes longer and uses more battery."),
 }
 
 enum class EncoderEngine(
@@ -197,14 +219,14 @@ enum class EncoderEngine(
     val helperText: String,
 ) : Serializable {
     SOFTWARE(
-        displayLabel = "Software (libx264)",
-        shortLabel = "libx264",
-        helperText = "Best compatibility & text sharpness (default).",
+        displayLabel = "High Compatibility (Software)",
+        shortLabel = "Standard",
+        helperText = "Best playback compatibility and sharp text on all devices (recommended).",
     ),
     HARDWARE(
-        displayLabel = "Hardware (MediaCodec)",
-        shortLabel = "MediaCodec",
-        helperText = "Faster for 1080p/4K; auto-falls back to libx264 if unsupported.",
+        displayLabel = "Hardware Accelerated (Faster)",
+        shortLabel = "Hardware accelerated",
+        helperText = "Faster for 1080p and 4K; switches automatically if your device doesn't support it.",
     ),
 }
 
@@ -218,15 +240,15 @@ enum class HlsAudioMode(
     val displayLabel: String,
     val shortLabel: String,
 ) : Serializable {
-    MUXED("Muxed (Recommended)", "Muxed Audio"),
-    DEMUXED("Separate Audio (playlist-1)", "Demuxed Audio"),
+    MUXED("Combined Audio & Video (Recommended)", "Standard audio"),
+    DEMUXED("Separate Audio Track (playlist-1)", "Separate audio"),
 }
 
 enum class PipelineStage(val title: String) {
-    INSPECTING("Inspecting Video"),
-    ENCODING_MP4("Encoding MP4 Qualities"),
-    SLICING_HLS("Slicing Flat HLS Segments"),
-    PACKAGING_EXPORTING("Packaging ZIP & Exporting"),
+    INSPECTING("Reading video details"),
+    ENCODING_MP4("Creating MP4 videos"),
+    SLICING_HLS("Preparing streaming segments"),
+    PACKAGING_EXPORTING("Creating ZIP & saving files"),
 }
 
 data class VideoProbeResult(
