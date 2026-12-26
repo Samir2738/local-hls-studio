@@ -1,9 +1,9 @@
 package com.local.hlsstudio
 
 import com.local.hlsstudio.data.model.EncodePreset
-import com.local.hlsstudio.data.model.QualityPreset
 import com.local.hlsstudio.data.model.SegmentDuration
 import com.local.hlsstudio.data.model.VideoProbeResult
+import com.local.hlsstudio.data.model.VideoQuality
 import com.local.hlsstudio.media.FfmpegCommandBuilder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,9 +34,9 @@ class FfmpegCommandBuilderTest {
         frameRate = fps,
         videoCodec = videoCodec,
         videoProfile = "High",
-        videoLevel = 31,
+        videoLevel = null,
         pixelFormat = pixFmt,
-        videoBitrateBps = 1_200_000L,
+        videoBitrateBps = 2_000_000L,
         hasAudio = hasAudio,
         audioCodec = audioCodec,
         audioProfile = if (hasAudio) "LC" else null,
@@ -46,107 +46,131 @@ class FfmpegCommandBuilderTest {
     )
 
     @Test
-    fun landscape720p_streamCopiesWhenToggleOff() {
-        val probe = baseProbe()
-        val cmd = FfmpegCommandBuilder.buildMp4Command(
-            inputPath = "/cache/in.mp4",
-            outputPath = "/cache/vid-1_720p.mp4",
-            probe = probe,
-            quality = QualityPreset.P720,
-            encodePreset = EncodePreset.ULTRAFAST,
-            forceAlignedKeyframes720p = false,
+    fun classifiesLandscapePortraitUltrawideAndDci4kAccurately() {
+        assertEquals(VideoQuality.UHD_4K, VideoProbeResult.classifyTier(3840, 2160))
+        assertEquals(VideoQuality.UHD_4K, VideoProbeResult.classifyTier(4096, 2160))
+        assertEquals(VideoQuality.QHD_1440, VideoProbeResult.classifyTier(2560, 1440))
+        assertEquals(VideoQuality.FHD_1080, VideoProbeResult.classifyTier(1080, 1920))
+        assertEquals(VideoQuality.FHD_1080, VideoProbeResult.classifyTier(1920, 800))
+        assertEquals(VideoQuality.HD_720, VideoProbeResult.classifyTier(1280, 720))
+        assertEquals(VideoQuality.SD_480, VideoProbeResult.classifyTier(854, 480))
+        assertEquals(VideoQuality.SD_360, VideoProbeResult.classifyTier(640, 360))
+        assertEquals(VideoQuality.SD_240, VideoProbeResult.classifyTier(400, 240))
+    }
+
+    @Test
+    fun filtersAvailableQualitiesAndSmartDefaults() {
+        assertEquals(
+            listOf(VideoQuality.SD_360, VideoQuality.SD_480, VideoQuality.HD_720, VideoQuality.FHD_1080, VideoQuality.QHD_1440, VideoQuality.UHD_4K),
+            VideoQuality.availableFor(VideoQuality.UHD_4K),
         )
-        assertTrue(cmd.contains("-c"))
-        assertTrue(cmd.contains("copy"))
-        assertTrue(cmd.contains("+faststart"))
+        assertEquals(
+            setOf(VideoQuality.UHD_4K, VideoQuality.FHD_1080, VideoQuality.HD_720, VideoQuality.SD_480, VideoQuality.SD_360),
+            VideoQuality.defaultSelectionFor(VideoQuality.UHD_4K),
+        )
+        assertEquals(
+            listOf(VideoQuality.SD_360, VideoQuality.SD_480, VideoQuality.HD_720, VideoQuality.FHD_1080),
+            VideoQuality.availableFor(VideoQuality.FHD_1080),
+        )
+        assertEquals(
+            listOf(VideoQuality.SD_360, VideoQuality.SD_480),
+            VideoQuality.availableFor(VideoQuality.SD_480),
+        )
+        assertEquals(
+            listOf(VideoQuality.SD_240),
+            VideoQuality.availableFor(VideoQuality.SD_240),
+        )
+    }
+
+    @Test
+    fun dynamicTopTierStreamCopyWorksFor4k1080pAnd480p() {
+        val p4k = baseProbe(storedWidth = 3840, storedHeight = 2160)
+        assertTrue(FfmpegCommandBuilder.canStreamCopyTier(p4k, VideoQuality.UHD_4K, false))
+        assertFalse(FfmpegCommandBuilder.canStreamCopyTier(p4k, VideoQuality.FHD_1080, false))
+        assertFalse(FfmpegCommandBuilder.canStreamCopyTier(p4k, VideoQuality.UHD_4K, true))
+
+        val p480 = baseProbe(storedWidth = 854, storedHeight = 480)
+        assertTrue(FfmpegCommandBuilder.canStreamCopyTier(p480, VideoQuality.SD_480, false))
+        val cmd = FfmpegCommandBuilder.buildMp4Command(
+            "/cache/in.mp4", "/cache/out.mp4", p480, VideoQuality.SD_480, EncodePreset.ULTRAFAST, false,
+        )
+        assertTrue(cmd.contains("-c") && cmd.contains("copy"))
         assertFalse(cmd.contains("libx264"))
     }
 
     @Test
-    fun landscape720p_reencodesWhenAlignedKeyframesForced() {
-        val probe = baseProbe(fps = 29.97)
-        val cmd = FfmpegCommandBuilder.buildMp4Command(
-            inputPath = "/cache/in.mp4",
-            outputPath = "/cache/vid-1_720p.mp4",
-            probe = probe,
-            quality = QualityPreset.P720,
-            encodePreset = EncodePreset.VERYFAST,
-            forceAlignedKeyframes720p = true,
+    fun highResSoftwareEncodingApplies4gbRamCapsAndLevels() {
+        val p4k60 = baseProbe(storedWidth = 3840, storedHeight = 2160, fps = 60.0, videoCodec = "hevc", pixFmt = "yuv420p10le")
+        val cmd4k = FfmpegCommandBuilder.buildMp4Command(
+            "/cache/in.mp4", "/cache/out_2160p.mp4", p4k60, VideoQuality.UHD_4K, EncodePreset.VERYFAST, false,
         )
-        assertTrue(cmd.contains("libx264"))
-        assertTrue(cmd.contains("veryfast"))
-        assertTrue(cmd.contains("24"))
-        assertTrue(cmd.contains("3000k"))
-        assertTrue(cmd.contains("4200k"))
-        assertTrue(cmd.contains("60"))
-        assertFalse(cmd.contains("-vf"))
+        assertTrue(cmd4k.contains("libx264"))
+        assertTrue(cmd4k.contains("5.2"))
+        assertTrue(cmd4k.contains("14000k"))
+        assertTrue(cmd4k.contains("20000k"))
+        assertTrue(cmd4k.contains("192k"))
+        assertTrue(cmd4k.contains("yuv420p"))
+        assertTrue(cmd4k.contains("-threads") && cmd4k.contains("2"))
+        assertTrue(cmd4k.contains("rc-lookahead=10:ref=2"))
+
+        val cmd1080 = FfmpegCommandBuilder.buildMp4Command(
+            "/cache/in.mp4", "/cache/out_1080p.mp4", p4k60, VideoQuality.FHD_1080, EncodePreset.VERYFAST, false,
+        )
+        assertTrue(cmd1080.contains("4.2"))
+        assertTrue(cmd1080.contains("-threads") && cmd1080.contains("4"))
+        assertTrue(cmd1080.contains("rc-lookahead=15"))
     }
 
     @Test
-    fun rotatedPortraitVideo_scalesWidthNotHeight() {
-        val probe = baseProbe(storedWidth = 1280, storedHeight = 720, rotation = 90)
-        assertTrue(probe.isPortrait)
-        assertEquals(720, probe.displayWidth)
-        assertEquals(1280, probe.displayHeight)
-        assertEquals("scale=480:-2", FfmpegCommandBuilder.buildScaleFilter(probe, QualityPreset.P480))
-        assertEquals("scale=360:-2", FfmpegCommandBuilder.buildScaleFilter(probe, QualityPreset.P360))
+    fun buildsNoUpscaleFilterForLandscapeAndPortraitAndOriginal() {
+        val land = baseProbe(storedWidth = 1920, storedHeight = 1080)
+        assertEquals(
+            "scale='min(iw,1280)':'min(ih,720)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+            FfmpegCommandBuilder.buildScaleFilter(land, VideoQuality.HD_720),
+        )
+        val port = baseProbe(storedWidth = 1920, storedHeight = 1080, rotation = 90)
+        assertEquals(
+            "scale='min(iw,720)':'min(ih,1280)':force_original_aspect_ratio=decrease:force_divisible_by=2",
+            FfmpegCommandBuilder.buildScaleFilter(port, VideoQuality.HD_720),
+        )
+        assertNull(FfmpegCommandBuilder.buildScaleFilter(land, VideoQuality.SD_240))
     }
 
     @Test
-    fun flatHlsSlice_muxedUsesStartNumber1AndZeroPadding() {
+    fun buildsHardwareMediaCodecCommandAndDynamicStorageCheck() {
+        val p4k = baseProbe(storedWidth = 3840, storedHeight = 2160, videoCodec = "hevc")
+        val hwCmd = FfmpegCommandBuilder.buildMp4Command(
+            "/cache/in.mp4", "/cache/out.mp4", p4k, VideoQuality.UHD_4K, EncodePreset.ULTRAFAST, false, useHardwareEncoder = true,
+        )
+        assertTrue(hwCmd.contains("h264_mediacodec"))
+        assertFalse(hwCmd.contains("-crf"))
+        assertTrue(hwCmd.contains("9800k"))
+
+        // 4K HEVC re-encode -> 4x storage; 1080p only -> 3x storage
+        assertEquals(
+            40_000_000L,
+            FfmpegCommandBuilder.computeRequiredStorageBytes(p4k, listOf(VideoQuality.UHD_4K, VideoQuality.FHD_1080), false),
+        )
+        assertEquals(
+            30_000_000L,
+            FfmpegCommandBuilder.computeRequiredStorageBytes(p4k, listOf(VideoQuality.FHD_1080, VideoQuality.HD_720), false),
+        )
+    }
+
+    @Test
+    fun flatHlsSlice_muxedAndDemuxedCommandsStartAt1() {
         val root = File("/cache/hls")
-        val cmd = FfmpegCommandBuilder.buildHlsSliceCommand(
-            inputMp4Path = "/cache/vid-1_720p.mp4",
-            hlsRootDir = root,
-            playlistIndex = 1,
-            segmentDuration = SegmentDuration.SIX,
-            includeAudio = true,
-            zeroPadSegments = true,
+        val muxed = FfmpegCommandBuilder.buildHlsSliceCommand(
+            "/cache/vid_2160p.mp4", root, 1, SegmentDuration.SIX, includeAudio = true, zeroPadSegments = true,
         )
-        assertTrue(cmd.contains("-start_number"))
-        assertTrue(cmd.contains("1"))
-        assertTrue(cmd.contains("0:a:0"))
-        assertTrue(cmd.contains("copy"))
-        assertTrue(cmd.last().endsWith("/playlist-1.m3u8"))
-        assertTrue(cmd.any { it.endsWith("/segment-1-%03d.ts") })
-    }
+        assertTrue(muxed.contains("-start_number") && muxed.contains("1"))
+        assertTrue(muxed.last().endsWith("/playlist-1.m3u8"))
+        assertTrue(muxed.any { it.endsWith("/segment-1-%03d.ts") })
 
-    @Test
-    fun flatHlsSlice_unpaddedAndAudioOnlyDemuxedCommands() {
-        val root = File("/cache/hls")
-        val videoOnlyCmd = FfmpegCommandBuilder.buildHlsSliceCommand(
-            inputMp4Path = "/cache/vid-1_480p.mp4",
-            hlsRootDir = root,
-            playlistIndex = 3,
-            segmentDuration = SegmentDuration.FOUR,
-            includeAudio = false,
-            zeroPadSegments = false,
+        val audio = FfmpegCommandBuilder.buildHlsAudioOnlySliceCommand(
+            "/cache/vid_2160p.mp4", root, 1, SegmentDuration.SIX, zeroPadSegments = false,
         )
-        assertFalse(videoOnlyCmd.contains("0:a:0"))
-        assertTrue(videoOnlyCmd.contains("-an"))
-        assertTrue(videoOnlyCmd.last().endsWith("/playlist-3.m3u8"))
-        assertTrue(videoOnlyCmd.any { it.endsWith("/segment-3-%d.ts") })
-
-        val audioCmd = FfmpegCommandBuilder.buildHlsAudioOnlySliceCommand(
-            inputMp4Path = "/cache/vid-1_720p.mp4",
-            hlsRootDir = root,
-            playlistIndex = 1,
-            segmentDuration = SegmentDuration.SIX,
-            zeroPadSegments = true,
-        )
-        assertTrue(audioCmd.contains("0:a:0"))
-        assertTrue(audioCmd.contains("-vn"))
-        assertTrue(audioCmd.contains("-start_number"))
-        assertTrue(audioCmd.last().endsWith("/playlist-1.m3u8"))
-        assertTrue(audioCmd.any { it.endsWith("/segment-1-%03d.ts") })
-    }
-
-    @Test
-    fun smallerThan480pInput_blocksUpscaleAndOmitsScaleFilter() {
-        val probe = baseProbe(storedWidth = 640, storedHeight = 360)
-        assertTrue(FfmpegCommandBuilder.isUpscaleBlocked(probe, QualityPreset.P480))
-        assertFalse(FfmpegCommandBuilder.isUpscaleBlocked(probe, QualityPreset.P360))
-        assertFalse(FfmpegCommandBuilder.isUpscaleBlocked(probe, QualityPreset.P720))
-        assertNull(FfmpegCommandBuilder.buildScaleFilter(probe, QualityPreset.P720))
+        assertTrue(audio.contains("-vn"))
+        assertTrue(audio.any { it.endsWith("/segment-1-%d.ts") })
     }
 }

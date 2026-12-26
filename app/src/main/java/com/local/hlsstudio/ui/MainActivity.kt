@@ -73,13 +73,16 @@ class MainActivity : ComponentActivity() {
                     onToggleMp4Quality = viewModel::toggleMp4Quality,
                     onToggleExportHls = viewModel::toggleExportHlsZip,
                     onToggleHlsQuality = viewModel::toggleHlsQuality,
+                    onSelectAllHls = viewModel::selectAllHlsQualities,
+                    onSelectMobileLadderHls = viewModel::selectMobileLadderHls,
                     onTogglePreviewZipExpanded = viewModel::togglePreviewZipExpanded,
                     onSetSettingsSheetOpen = viewModel::setSettingsSheetOpen,
                     onSelectPreset = viewModel::selectEncodePreset,
+                    onSelectEncoderEngine = viewModel::selectEncoderEngine,
                     onSelectSegmentDuration = viewModel::selectSegmentDuration,
                     onSelectAudioMode = viewModel::selectAudioMode,
                     onToggleZeroPad = viewModel::toggleZeroPadSegments,
-                    onToggleForceAligned720p = viewModel::toggleForceAlignedKeyframes720p,
+                    onToggleForceAlignedOnSource = viewModel::toggleForceAlignedKeyframesOnSource,
                     onToggleLogExpanded = viewModel::toggleLogExpanded,
                     onConvertClick = {
                         val needed = mutableListOf<String>()

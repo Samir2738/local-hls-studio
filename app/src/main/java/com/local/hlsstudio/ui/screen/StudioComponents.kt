@@ -312,10 +312,11 @@ fun EncodingSettingsBottomSheet(
     state: StudioUiState,
     onDismiss: () -> Unit,
     onSelectPreset: (EncodePreset) -> Unit,
+    onSelectEncoderEngine: (com.local.hlsstudio.data.model.EncoderEngine) -> Unit,
     onSelectSegmentDuration: (SegmentDuration) -> Unit,
     onSelectAudioMode: (HlsAudioMode) -> Unit,
     onToggleZeroPad: (Boolean) -> Unit,
-    onToggleForceAligned720p: (Boolean) -> Unit,
+    onToggleForceAlignedOnSource: (Boolean) -> Unit,
 ) {
     val c = StudioTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -350,9 +351,47 @@ fun EncodingSettingsBottomSheet(
                 }
             }
 
-            // Speed Preset
+            // Encoder Engine (Software libx264 default vs Hardware MediaCodec)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Speed Preset", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                Text("Encoder Engine", style = MaterialTheme.typography.titleMedium, color = c.textPrimary)
+                com.local.hlsstudio.data.model.EncoderEngine.entries.forEach { engine ->
+                    val selected = state.encoderEngine == engine
+                    Surface(
+                        color = if (selected) c.primaryContainer else c.elevated,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, if (selected) c.primary else c.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectEncoderEngine(engine) },
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Text(
+                                text = engine.displayLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) c.primary else c.textPrimary,
+                            )
+                            Text(
+                                text = engine.helperText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = c.textSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Speed Preset (applies to libx264)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (state.encoderEngine == com.local.hlsstudio.data.model.EncoderEngine.HARDWARE) {
+                        "x264 Fallback Preset"
+                    } else {
+                        "Speed Preset"
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = c.textPrimary,
+                )
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     EncodePreset.entries.forEachIndexed { idx, preset ->
                         SegmentedButton(
@@ -481,7 +520,7 @@ fun EncodingSettingsBottomSheet(
                 )
             }
 
-            // Force Aligned Keyframes Toggle
+            // Force Aligned Keyframes on Source Quality Toggle
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -489,21 +528,21 @@ fun EncodingSettingsBottomSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Force aligned keyframes on 720p",
+                        text = "Force aligned keyframes on Source Quality",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
                         color = c.textPrimary,
                     )
                     Text(
-                        text = "Off by default for instant stream copy. Enable to re-encode 720p with 2s GOP alignment.",
+                        text = "Re-encodes the top matching tier instead of instant copy for seamless HLS switching.",
                         style = MaterialTheme.typography.bodySmall,
                         color = c.textSecondary,
                     )
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Switch(
-                    checked = state.forceAlignedKeyframes720p,
-                    onCheckedChange = onToggleForceAligned720p,
+                    checked = state.forceAlignedKeyframesOnSource,
+                    onCheckedChange = onToggleForceAlignedOnSource,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = c.onPrimary,
                         checkedTrackColor = c.warning,

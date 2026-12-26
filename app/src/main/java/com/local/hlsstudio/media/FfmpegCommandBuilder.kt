@@ -1,38 +1,66 @@
 package com.local.hlsstudio.media
 
 import com.local.hlsstudio.data.model.EncodePreset
-import com.local.hlsstudio.data.model.QualityPreset
 import com.local.hlsstudio.data.model.SegmentDuration
 import com.local.hlsstudio.data.model.VideoProbeResult
+import com.local.hlsstudio.data.model.VideoQuality
 import java.io.File
 import kotlin.math.roundToInt
 
 /**
- * Pure, unit-testable builder for Step A (MP4 ladder) and Step B (flat zero-reencode HLS slicing).
+ * Pure, unit-testable builder for Step A (multi-res MP4 ladder up to 4K) and Step B (flat HLS slicing).
  */
 object FfmpegCommandBuilder {
 
-    fun canStreamCopy720p(
+    /**
+     * Dynamic top-tier stream-copy rule:
+     * Whichever quality matches the source video's [VideoProbeResult.detectedTier] can stream-copy
+     * without re-encoding when input is H.264 + yuv420p + AAC (or silent) and aligned keyframes are OFF.
+     */
+    fun canStreamCopyTier(
         probe: VideoProbeResult,
-        forceAlignedKeyframes720p: Boolean,
+        quality: VideoQuality,
+        forceAlignedKeyframesOnSource: Boolean,
     ): Boolean {
-        if (forceAlignedKeyframes720p) return false
-        return probe.canStreamCopy720pDefault
+        if (forceAlignedKeyframesOnSource) return false
+        if (quality != probe.detectedTier) return false
+        return probe.canStreamCopySource
     }
 
-    fun isUpscaleBlocked(probe: VideoProbeResult, quality: QualityPreset): Boolean {
-        return quality != QualityPreset.P720 && probe.shortEdge < quality.shortEdge
+    /**
+     * Returns true if [quality] exceeds the detected source tier and must not be offered/encoded.
+     */
+    fun isUpscaleBlocked(probe: VideoProbeResult, quality: VideoQuality): Boolean {
+        return quality !in VideoQuality.availableFor(probe.detectedTier)
     }
 
-    fun buildScaleFilter(probe: VideoProbeResult, quality: QualityPreset): String? {
-        if (probe.shortEdge <= quality.shortEdge) {
+    /**
+     * Computes dynamic required free storage multiplier:
+     * 4x input size when any 2K/4K tier will be re-encoded; 3x otherwise.
+     */
+    fun computeRequiredStorageBytes(
+        probe: VideoProbeResult,
+        selectedStepAQualities: Collection<VideoQuality>,
+        forceAlignedKeyframesOnSource: Boolean,
+    ): Long {
+        val hasHighResReencode = selectedStepAQualities.any { q ->
+            q.isHighResolution && !canStreamCopyTier(probe, q, forceAlignedKeyframesOnSource)
+        }
+        val multiplier = if (hasHighResReencode) 4L else 3L
+        return probe.fileSizeBytes * multiplier
+    }
+
+    /**
+     * Builds a never-upscaling, aspect-ratio-preserving, even-dimension FFmpeg scale filter
+     * handling both landscape and portrait orientations and non-16:9 / cropped sources.
+     */
+    fun buildScaleFilter(probe: VideoProbeResult, quality: VideoQuality): String? {
+        if (quality == VideoQuality.SD_240) {
             return null
         }
-        return if (probe.isPortrait) {
-            "scale=${quality.shortEdge}:-2"
-        } else {
-            "scale=-2:${quality.shortEdge}"
-        }
+        val maxW = if (probe.isPortrait) quality.landscapeTargetHeight else quality.landscapeTargetWidth
+        val maxH = if (probe.isPortrait) quality.landscapeTargetWidth else quality.landscapeTargetHeight
+        return "scale='min(iw,$maxW)':'min(ih,$maxH)':force_original_aspect_ratio=decrease:force_divisible_by=2"
     }
 
     fun computeGopFrames(frameRate: Double): Int {
@@ -48,13 +76,19 @@ object FfmpegCommandBuilder {
         }
     }
 
+    /**
+     * Builds Step A FFmpeg arguments for a single MP4 rendition.
+     * Supports both `libx264` (default, with RAM-safe thread & lookahead caps for 1080p/2K/4K)
+     * and optional Android hardware `h264_mediacodec`.
+     */
     fun buildMp4Command(
         inputPath: String,
         outputPath: String,
         probe: VideoProbeResult,
-        quality: QualityPreset,
+        quality: VideoQuality,
         encodePreset: EncodePreset,
-        forceAlignedKeyframes720p: Boolean,
+        forceAlignedKeyframesOnSource: Boolean,
+        useHardwareEncoder: Boolean = false,
     ): List<String> {
         val args = mutableListOf(
             "-y",
@@ -69,10 +103,7 @@ object FfmpegCommandBuilder {
             args.add("0:a:0")
         }
 
-        val shouldStreamCopy = quality == QualityPreset.P720 &&
-            canStreamCopy720p(probe, forceAlignedKeyframes720p)
-
-        if (shouldStreamCopy) {
+        if (canStreamCopyTier(probe, quality, forceAlignedKeyframesOnSource)) {
             args.addAll(
                 listOf(
                     "-c", "copy",
@@ -91,21 +122,46 @@ object FfmpegCommandBuilder {
 
         val gop = computeGopFrames(probe.frameRate).toString()
 
-        args.addAll(
-            listOf(
-                "-c:v", "libx264",
-                "-preset", encodePreset.ffmpegName,
-                "-crf", quality.crf.toString(),
-                "-maxrate", "${quality.maxRateKbps}k",
-                "-bufsize", "${quality.bufSizeKbps}k",
-                "-pix_fmt", "yuv420p",
-                "-g", gop,
-                "-keyint_min", gop,
-                "-sc_threshold", "0",
-                // Bound thread count to keep peak RAM modest on 4 GB devices.
-                "-threads", "4",
-            ),
-        )
+        if (useHardwareEncoder) {
+            args.addAll(
+                listOf(
+                    "-c:v", "h264_mediacodec",
+                    "-b:v", "${quality.hwTargetBitrateKbps}k",
+                    "-maxrate", "${quality.maxRateKbps}k",
+                    "-bufsize", "${quality.bufSizeKbps}k",
+                    "-pix_fmt", "yuv420p",
+                    "-g", gop,
+                ),
+            )
+        } else {
+            args.addAll(
+                listOf(
+                    "-c:v", "libx264",
+                    "-preset", encodePreset.ffmpegName,
+                    "-crf", quality.crf.toString(),
+                    "-maxrate", "${quality.maxRateKbps}k",
+                    "-bufsize", "${quality.bufSizeKbps}k",
+                    "-level:v", quality.h264LevelStringForFps(probe.frameRate),
+                    "-pix_fmt", "yuv420p",
+                    "-g", gop,
+                    "-keyint_min", gop,
+                    "-sc_threshold", "0",
+                ),
+            )
+
+            // 4 GB RAM safeguards for high-resolution software encodes
+            when (quality) {
+                VideoQuality.UHD_4K, VideoQuality.QHD_1440 -> {
+                    args.addAll(listOf("-threads", "2", "-x264-params", "rc-lookahead=10:ref=2"))
+                }
+                VideoQuality.FHD_1080 -> {
+                    args.addAll(listOf("-threads", "4", "-x264-params", "rc-lookahead=15"))
+                }
+                else -> {
+                    args.addAll(listOf("-threads", "4"))
+                }
+            }
+        }
 
         if (probe.hasAudio) {
             val targetRate = chooseAudioSampleRate(probe.audioSampleRate)
@@ -131,11 +187,6 @@ object FfmpegCommandBuilder {
         return args
     }
 
-    /**
-     * Formats the flat segment filename pattern inside [hlsRootDir]:
-     *   zeroPad = true  -> segment-1-%03d.ts (segment-1-001.ts, segment-1-002.ts, ...)
-     *   zeroPad = false -> segment-1-%d.ts   (segment-1-1.ts, segment-1-2.ts, ...)
-     */
     fun buildFlatSegmentPattern(
         hlsRootDir: File,
         playlistIndex: Int,
@@ -145,13 +196,6 @@ object FfmpegCommandBuilder {
         return File(hlsRootDir, "segment-$playlistIndex-$format.ts").absolutePath
     }
 
-    /**
-     * Builds Step B FFmpeg arguments to slice a Step A MP4 directly into the flat HLS root:
-     *   playlist-<playlistIndex>.m3u8
-     *   segment-<playlistIndex>-001.ts (starts at 1, zero re-encoding)
-     *
-     * Set [includeAudio] = false for silent videos OR video-only renditions in Demuxed Audio mode.
-     */
     fun buildHlsSliceCommand(
         inputMp4Path: String,
         hlsRootDir: File,
@@ -191,10 +235,6 @@ object FfmpegCommandBuilder {
         return args
     }
 
-    /**
-     * Builds Step B FFmpeg arguments for the optional Demuxed Audio track (playlist-1.m3u8)
-     * reusing the already-encoded AAC stream from a Step A MP4 with zero re-encoding.
-     */
     fun buildHlsAudioOnlySliceCommand(
         inputMp4Path: String,
         hlsRootDir: File,

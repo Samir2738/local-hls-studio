@@ -1,10 +1,10 @@
 package com.local.hlsstudio.media
 
 import com.local.hlsstudio.data.model.VideoProbeResult
+import com.local.hlsstudio.data.model.VideoQuality
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToLong
 
 class VideoProbeHelper(private val engine: MediaEngine) {
@@ -76,6 +76,9 @@ class VideoProbeHelper(private val engine: MediaEngine) {
             }
 
             val rotation = extractRotationDegrees(v)
+            val displayWidth = if (rotation == 90 || rotation == 270) storedHeight else storedWidth
+            val displayHeight = if (rotation == 90 || rotation == 270) storedWidth else storedHeight
+            val detectedTier = VideoProbeResult.classifyTier(displayWidth, displayHeight)
 
             val avgFps = parseFraction(v.optString("avg_frame_rate"))
             val nominalFps = parseFraction(v.optString("r_frame_rate"))
@@ -131,6 +134,7 @@ class VideoProbeHelper(private val engine: MediaEngine) {
                 audioSampleRate = audioSampleRate,
                 audioChannels = audioChannels,
                 audioBitrateBps = audioBitrate,
+                detectedTier = detectedTier,
             )
         }
 
@@ -147,7 +151,7 @@ class VideoProbeHelper(private val engine: MediaEngine) {
                     if (type.contains("display matrix", ignoreCase = true) || entry.has("rotation")) {
                         val rot = entry.optDouble("rotation", Double.NaN)
                         if (!rot.isNaN()) {
-                            return normalizeRotation(abs(rot).let { if (rot < 0) -it else it })
+                            return normalizeRotation(rot)
                         }
                     }
                 }
@@ -175,8 +179,12 @@ class VideoProbeHelper(private val engine: MediaEngine) {
 
         /**
          * Builds an RFC 6381 CODECS string matching the probed video & audio streams.
+         * Falls back to [fallbackQuality]'s H.264 level (up to L5.2 for 4K60) when level metadata is absent.
          */
-        fun buildRfc6381Codecs(probe: VideoProbeResult): String {
+        fun buildRfc6381Codecs(
+            probe: VideoProbeResult,
+            fallbackQuality: VideoQuality? = null,
+        ): String {
             val videoCode = when (probe.videoCodec.lowercase(Locale.ROOT)) {
                 "h264", "avc", "avc1" -> {
                     val profilePrefix = when (probe.videoProfile?.lowercase(Locale.ROOT)) {
@@ -188,16 +196,21 @@ class VideoProbeHelper(private val engine: MediaEngine) {
                         "high 10" -> "6e00"
                         "high 4:2:2" -> "7a00"
                         "high 4:4:4 predictive" -> "f400"
-                        else -> "4d40"
+                        else -> "6400"
                     }
-                    val levelHex = (probe.videoLevel ?: 31).coerceIn(10, 62)
+                    val defaultLevel = (fallbackQuality ?: probe.detectedTier).h264LevelForFps(probe.frameRate)
+                    val levelHex = (probe.videoLevel ?: defaultLevel)
+                        .coerceIn(10, 62)
                         .toString(16)
                         .padStart(2, '0')
                     "avc1.$profilePrefix$levelHex"
                 }
 
-                "hevc", "h265" -> "hvc1.1.6.L93.B0"
-                else -> "avc1.4d401f"
+                "hevc", "h265" -> "hvc1.1.6.L120.B0"
+                else -> {
+                    val defaultLevel = (fallbackQuality ?: probe.detectedTier).h264LevelForFps(probe.frameRate)
+                    "avc1.6400${defaultLevel.toString(16).padStart(2, '0')}"
+                }
             }
 
             if (!probe.hasAudio || probe.audioCodec.isNullOrBlank()) {

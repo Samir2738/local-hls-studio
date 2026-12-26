@@ -17,11 +17,12 @@ import androidx.core.app.ServiceCompat
 import com.local.hlsstudio.R
 import com.local.hlsstudio.data.HistoryRepository
 import com.local.hlsstudio.data.model.ConversionRequest
+import com.local.hlsstudio.data.model.EncoderEngine
 import com.local.hlsstudio.data.model.ExportHistoryEntry
 import com.local.hlsstudio.data.model.ExportedFileInfo
 import com.local.hlsstudio.data.model.JobStateBus
 import com.local.hlsstudio.data.model.PipelineStage
-import com.local.hlsstudio.data.model.QualityPreset
+import com.local.hlsstudio.data.model.VideoQuality
 import com.local.hlsstudio.media.FfmpegCommandBuilder
 import com.local.hlsstudio.media.HlsManifestGenerator
 import com.local.hlsstudio.media.HlsRenditionSpec
@@ -171,17 +172,24 @@ class ConversionForegroundService : Service() {
 
         try {
             // -----------------------------------------------------------------
-            // Stage 1: Inspecting Video & Storage Check
+            // Stage 1: Inspecting Video & Dynamic Storage Check (3x or 4x for 2K/4K re-encode)
             // -----------------------------------------------------------------
             if (!inputFile.exists() || inputFile.length() <= 0L) {
                 throw IllegalStateException("Input file not found in temp cache. Please pick the MP4 again.")
             }
 
+            val stepAQualities = request.stepAQualities
+            val hlsQualities = request.orderedHlsQualitiesDescending
             val freeBytes = StorageUtils.getFreeInternalBytes(cacheDir)
-            val recommendedBytes = request.probe.recommendedDiskBytes
+            val recommendedBytes = FfmpegCommandBuilder.computeRequiredStorageBytes(
+                probe = request.probe,
+                selectedStepAQualities = stepAQualities,
+                forceAlignedKeyframesOnSource = request.forceAlignedKeyframesOnSource,
+            )
             if (freeBytes < recommendedBytes) {
+                val mult = if (recommendedBytes >= request.probe.fileSizeBytes * 4L) "4×" else "3×"
                 JobStateBus.appendLog(
-                    "[Warning] Free internal storage (${StorageUtils.formatBytes(freeBytes)}) is below recommended 3× (${StorageUtils.formatBytes(recommendedBytes)}).",
+                    "[Warning] Free internal storage (${StorageUtils.formatBytes(freeBytes)}) is below recommended $mult (${StorageUtils.formatBytes(recommendedBytes)}).",
                 )
             }
             if (freeBytes < request.probe.fileSizeBytes) {
@@ -190,14 +198,12 @@ class ConversionForegroundService : Service() {
                 )
             }
 
-            val inspectSummary = "${request.probe.displayWidth}×${request.probe.displayHeight} • ${
+            val inspectSummary = "Detected ${request.probe.detectedTier.label} (${request.probe.displayWidth}×${request.probe.displayHeight}) • ${
                 StorageUtils.formatBytes(request.probe.fileSizeBytes)
-            } • ${if (request.probe.hasAudio) "Audio OK" else "Silent"}"
+            }"
             JobStateBus.markStageCompleted(PipelineStage.INSPECTING, inspectSummary)
             JobStateBus.appendLog("[Inspect] $inspectSummary")
 
-            val stepAQualities = request.stepAQualities
-            val hlsQualities = request.orderedHlsQualitiesDescending
             val weights = buildStageWeights(request, stepAQualities, hlsQualities)
             val totalWeight = weights.total.coerceAtLeast(1f)
             var completedWeight = 0f
@@ -241,43 +247,49 @@ class ConversionForegroundService : Service() {
             }
 
             // -----------------------------------------------------------------
-            // Stage 2 (Step A): Encode Selected MP4 Outputs (highest -> lowest)
+            // Stage 2 (Step A): Encode / Copy Selected MP4 Outputs (highest -> lowest)
             // -----------------------------------------------------------------
-            val stepAOutputs = linkedMapOf<QualityPreset, File>()
+            val stepAOutputs = linkedMapOf<VideoQuality, File>()
             val probeHelper = VideoProbeHelper(mediaEngine)
 
             for (quality in stepAQualities) {
                 ensureActiveOrCancelled()
                 val stageWeight = weights.stepA[quality] ?: 1f
-                val isStreamCopy = quality == QualityPreset.P720 &&
-                    FfmpegCommandBuilder.canStreamCopy720p(request.probe, request.forceAlignedKeyframes720p)
+                val isStreamCopy = FfmpegCommandBuilder.canStreamCopyTier(
+                    probe = request.probe,
+                    quality = quality,
+                    forceAlignedKeyframesOnSource = request.forceAlignedKeyframesOnSource,
+                )
+                val outFile = File(workDir, "${request.outputId}_${quality.fileSuffix}.mp4")
+
                 val stageLabel = if (isStreamCopy) {
                     "Copying ${quality.label}..."
                 } else {
                     "Encoding ${quality.label}..."
                 }
-                val modeDetail = if (isStreamCopy) {
-                    "Copying ${quality.label} (-c copy)"
-                } else {
-                    "Encoding ${quality.label}"
+                val preferHw = !isStreamCopy && request.encoderEngine == EncoderEngine.HARDWARE
+                val modeDetail = when {
+                    isStreamCopy -> "Stream copy (-c copy)"
+                    preferHw -> "MediaCodec H.264"
+                    else -> "libx264 ${request.encodePreset.ffmpegName}"
                 }
 
-                val outFile = File(workDir, "${request.outputId}_${quality.label}.mp4")
-                val cmd = FfmpegCommandBuilder.buildMp4Command(
+                val primaryCmd = FfmpegCommandBuilder.buildMp4Command(
                     inputPath = inputFile.absolutePath,
                     outputPath = outFile.absolutePath,
                     probe = request.probe,
                     quality = quality,
                     encodePreset = request.encodePreset,
-                    forceAlignedKeyframes720p = request.forceAlignedKeyframes720p,
+                    forceAlignedKeyframesOnSource = request.forceAlignedKeyframesOnSource,
+                    useHardwareEncoder = preferHw,
                 )
 
-                JobStateBus.appendLog("[Step A] $stageLabel")
-                JobStateBus.appendLog("ffmpeg ${cmd.joinToString(" ")}")
+                JobStateBus.appendLog("[Step A] $stageLabel ($modeDetail)")
+                JobStateBus.appendLog("ffmpeg ${primaryCmd.joinToString(" ")}")
                 report(PipelineStage.ENCODING_MP4, stageLabel, modeDetail, 0f, stageWeight, forceNotify = true)
 
-                val result = mediaEngine.execute(
-                    arguments = cmd,
+                var result = mediaEngine.execute(
+                    arguments = primaryCmd,
                     onLog = { line -> JobStateBus.appendLog(line) },
                     onProgress = { progress ->
                         val ratio = if (request.probe.durationMs > 0L) {
@@ -297,6 +309,49 @@ class ConversionForegroundService : Service() {
                 if (result.isCancelled || cancelledByUser.get() || timedOut.get()) {
                     throw CancellationException("Cancelled during $stageLabel")
                 }
+
+                // Graceful fallback: if hardware h264_mediacodec fails, automatically retry with libx264!
+                if (preferHw && (!result.isSuccess || !outFile.exists() || outFile.length() <= 0L)) {
+                    outFile.delete()
+                    JobStateBus.appendLog(
+                        "[Fallback] h264_mediacodec failed on ${quality.label} (code ${result.returnCode}); retrying with libx264...",
+                    )
+                    val fallbackDetail = "libx264 fallback (${request.encodePreset.ffmpegName})"
+                    val fallbackCmd = FfmpegCommandBuilder.buildMp4Command(
+                        inputPath = inputFile.absolutePath,
+                        outputPath = outFile.absolutePath,
+                        probe = request.probe,
+                        quality = quality,
+                        encodePreset = request.encodePreset,
+                        forceAlignedKeyframesOnSource = request.forceAlignedKeyframesOnSource,
+                        useHardwareEncoder = false,
+                    )
+                    JobStateBus.appendLog("ffmpeg ${fallbackCmd.joinToString(" ")}")
+                    report(PipelineStage.ENCODING_MP4, stageLabel, fallbackDetail, 0f, stageWeight, forceNotify = true)
+
+                    result = mediaEngine.execute(
+                        arguments = fallbackCmd,
+                        onLog = { line -> JobStateBus.appendLog(line) },
+                        onProgress = { progress ->
+                            val ratio = if (request.probe.durationMs > 0L) {
+                                (progress.timeMs.toFloat() / request.probe.durationMs.toFloat()).coerceIn(0f, 0.99f)
+                            } else {
+                                0f
+                            }
+                            val speedTxt = if (progress.speed > 0.0) {
+                                String.format(Locale.US, "%.2f×", progress.speed)
+                            } else {
+                                null
+                            }
+                            report(PipelineStage.ENCODING_MP4, stageLabel, fallbackDetail, ratio, stageWeight, speedLabel = speedTxt)
+                        },
+                    )
+
+                    if (result.isCancelled || cancelledByUser.get() || timedOut.get()) {
+                        throw CancellationException("Cancelled during $stageLabel")
+                    }
+                }
+
                 if (!result.isSuccess || !outFile.exists() || outFile.length() <= 0L) {
                     val hint = result.failStackTrace?.take(240)
                         ?: result.lastLogs.lineSequence().lastOrNull().orEmpty()
@@ -325,7 +380,6 @@ class ConversionForegroundService : Service() {
                 var demuxedAudioPlaylistName: String? = null
                 var demuxedAudioCodec = "mp4a.40.2"
 
-                // Optional Demuxed Audio Track -> playlist-1.m3u8 + segment-1-001.ts
                 if (request.useDemuxedAudio) {
                     ensureActiveOrCancelled()
                     val audioSourceEntry = stepAOutputs.entries.first()
@@ -377,7 +431,6 @@ class ConversionForegroundService : Service() {
                     completedWeight += weights.stepBAudio
                 }
 
-                // Video renditions ordered highest -> lowest (playlist-1..N.m3u8 or playlist-2..N.m3u8)
                 for (quality in hlsQualities) {
                     ensureActiveOrCancelled()
                     val mp4File = stepAOutputs[quality]
@@ -425,7 +478,6 @@ class ConversionForegroundService : Service() {
                         throw IllegalStateException("HLS slicing failed for ${quality.label} (code ${result.returnCode}).")
                     }
 
-                    // Enforce clean #EXT-X-VERSION:3 + #EXT-X-INDEPENDENT-SEGMENTS + bare relative URIs.
                     HlsManifestGenerator.normalizeMediaPlaylistFile(playlistFile)
 
                     renditionSpecs.add(
@@ -441,7 +493,6 @@ class ConversionForegroundService : Service() {
                     JobStateBus.appendLog("[Step B] Sliced $playlistFileName (${quality.label})")
                 }
 
-                // Write flat relative master.m3u8
                 val masterFile = HlsManifestGenerator.writeMasterPlaylist(
                     hlsRootDir = hlsRootDir,
                     renditions = renditionSpecs,
@@ -496,12 +547,12 @@ class ConversionForegroundService : Service() {
             if (zipFile != null && zipFile.exists()) {
                 filesToExport.add(Triple(zipFile, zipFile.name, "application/zip"))
             }
-            for (quality in QualityPreset.entries.sortedByDescending { it.shortEdge }) {
+            for (quality in VideoQuality.entries.sortedByDescending { it.rank }) {
                 if (quality in request.mp4Qualities) {
                     val file = stepAOutputs[quality]
                     if (file != null && file.exists()) {
                         filesToExport.add(
-                            Triple(file, "${request.outputId}_${quality.label}.mp4", "video/mp4"),
+                            Triple(file, "${request.outputId}_${quality.fileSuffix}.mp4", "video/mp4"),
                         )
                     }
                 }
@@ -536,7 +587,6 @@ class ConversionForegroundService : Service() {
                 ?: "Downloads/LocalHLS/${request.outputId}"
             val finalElapsed = elapsedMs()
 
-            // Persist history entry directly from service so Exports tab stays up-to-date even if app closed.
             val historyEntry = ExportHistoryEntry(
                 id = UUID.randomUUID().toString(),
                 outputId = request.outputId,
@@ -594,13 +644,11 @@ class ConversionForegroundService : Service() {
 
     private fun buildStageWeights(
         request: ConversionRequest,
-        stepAQualities: List<QualityPreset>,
-        hlsQualities: List<QualityPreset>,
+        stepAQualities: List<VideoQuality>,
+        hlsQualities: List<VideoQuality>,
     ): StageWeights {
         val stepA = stepAQualities.associateWith { q ->
-            if (q == QualityPreset.P720 &&
-                FfmpegCommandBuilder.canStreamCopy720p(request.probe, request.forceAlignedKeyframes720p)
-            ) {
+            if (FfmpegCommandBuilder.canStreamCopyTier(request.probe, q, request.forceAlignedKeyframesOnSource)) {
                 6f
             } else {
                 q.workWeight
@@ -756,9 +804,9 @@ class ConversionForegroundService : Service() {
     }
 
     private data class StageWeights(
-        val stepA: Map<QualityPreset, Float>,
+        val stepA: Map<VideoQuality, Float>,
         val stepBAudio: Float,
-        val stepB: Map<QualityPreset, Float>,
+        val stepB: Map<VideoQuality, Float>,
         val stepC: Float,
         val stepD: Float,
         val total: Float,

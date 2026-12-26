@@ -70,9 +70,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.local.hlsstudio.R
 import com.local.hlsstudio.data.model.EncodePreset
+import com.local.hlsstudio.data.model.EncoderEngine
+import com.local.hlsstudio.data.model.ExportHistoryEntry
 import com.local.hlsstudio.data.model.HlsAudioMode
-import com.local.hlsstudio.data.model.QualityPreset
 import com.local.hlsstudio.data.model.SegmentDuration
+import com.local.hlsstudio.data.model.VideoQuality
 import com.local.hlsstudio.media.FfmpegCommandBuilder
 import com.local.hlsstudio.media.HlsManifestGenerator
 import com.local.hlsstudio.media.StorageUtils
@@ -91,24 +93,27 @@ fun StudioScreen(
     onPickVideo: () -> Unit,
     onOutputIdChanged: (String) -> Unit,
     onClearOutputId: () -> Unit,
-    onToggleMp4Quality: (QualityPreset) -> Unit,
+    onToggleMp4Quality: (VideoQuality) -> Unit,
     onToggleExportHls: (Boolean) -> Unit,
-    onToggleHlsQuality: (QualityPreset) -> Unit,
+    onToggleHlsQuality: (VideoQuality) -> Unit,
+    onSelectAllHls: () -> Unit,
+    onSelectMobileLadderHls: () -> Unit,
     onTogglePreviewZipExpanded: () -> Unit,
     onSetSettingsSheetOpen: (Boolean) -> Unit,
     onSelectPreset: (EncodePreset) -> Unit,
+    onSelectEncoderEngine: (EncoderEngine) -> Unit,
     onSelectSegmentDuration: (SegmentDuration) -> Unit,
     onSelectAudioMode: (HlsAudioMode) -> Unit,
     onToggleZeroPad: (Boolean) -> Unit,
-    onToggleForceAligned720p: (Boolean) -> Unit,
+    onToggleForceAlignedOnSource: (Boolean) -> Unit,
     onToggleLogExpanded: () -> Unit,
     onConvertClick: () -> Unit,
     onSetCancelDialogOpen: (Boolean) -> Unit,
     onConfirmCancel: () -> Unit,
     onDoneNewVideo: () -> Unit,
     onClearCacheClick: () -> Unit,
-    onRemoveHistoryOnly: (com.local.hlsstudio.data.model.ExportHistoryEntry) -> Unit,
-    onDeleteHistoryFilesAndEntry: (com.local.hlsstudio.data.model.ExportHistoryEntry) -> Unit,
+    onRemoveHistoryOnly: (ExportHistoryEntry) -> Unit,
+    onDeleteHistoryFilesAndEntry: (ExportHistoryEntry) -> Unit,
     onToastShown: () -> Unit,
 ) {
     val c = StudioTheme.colors
@@ -134,7 +139,6 @@ fun StudioScreen(
         },
         bottomBar = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Show sticky Convert bar only on the Studio configuration form (not during progress/Exports).
                 if (state.selectedTab == StudioTab.STUDIO && !state.showProgressOverlay) {
                     StickyConvertBar(
                         state = state,
@@ -178,6 +182,8 @@ fun StudioScreen(
                                 onToggleMp4Quality = onToggleMp4Quality,
                                 onToggleExportHls = onToggleExportHls,
                                 onToggleHlsQuality = onToggleHlsQuality,
+                                onSelectAllHls = onSelectAllHls,
+                                onSelectMobileLadderHls = onSelectMobileLadderHls,
                                 onTogglePreviewZipExpanded = onTogglePreviewZipExpanded,
                                 onOpenSettings = { onSetSettingsSheetOpen(true) },
                             )
@@ -202,10 +208,11 @@ fun StudioScreen(
             state = state,
             onDismiss = { onSetSettingsSheetOpen(false) },
             onSelectPreset = onSelectPreset,
+            onSelectEncoderEngine = onSelectEncoderEngine,
             onSelectSegmentDuration = onSelectSegmentDuration,
             onSelectAudioMode = onSelectAudioMode,
             onToggleZeroPad = onToggleZeroPad,
-            onToggleForceAligned720p = onToggleForceAligned720p,
+            onToggleForceAlignedOnSource = onToggleForceAlignedOnSource,
         )
     }
 
@@ -226,10 +233,7 @@ private fun StudioTopBar(
     onClearCache: () -> Unit,
 ) {
     val c = StudioTheme.colors
-    Surface(
-        color = c.card,
-        border = BorderStroke(0.dp, Color.Transparent),
-    ) {
+    Surface(color = c.card) {
         Column(modifier = Modifier.statusBarsPadding()) {
             Row(
                 modifier = Modifier
@@ -254,7 +258,7 @@ private fun StudioTopBar(
                         color = c.textPrimary,
                     )
                     PillBadge(
-                        text = "v1.1",
+                        text = "v1.2",
                         containerColor = c.primaryContainer,
                         contentColor = c.primary,
                         tabular = true,
@@ -390,9 +394,11 @@ private fun StudioFormContent(
     onPickVideo: () -> Unit,
     onOutputIdChanged: (String) -> Unit,
     onClearOutputId: () -> Unit,
-    onToggleMp4Quality: (QualityPreset) -> Unit,
+    onToggleMp4Quality: (VideoQuality) -> Unit,
     onToggleExportHls: (Boolean) -> Unit,
-    onToggleHlsQuality: (QualityPreset) -> Unit,
+    onToggleHlsQuality: (VideoQuality) -> Unit,
+    onSelectAllHls: () -> Unit,
+    onSelectMobileLadderHls: () -> Unit,
     onTogglePreviewZipExpanded: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -420,6 +426,8 @@ private fun StudioFormContent(
             onToggleMp4Quality = onToggleMp4Quality,
             onToggleExportHls = onToggleExportHls,
             onToggleHlsQuality = onToggleHlsQuality,
+            onSelectAllHls = onSelectAllHls,
+            onSelectMobileLadderHls = onSelectMobileLadderHls,
             onTogglePreviewZipExpanded = onTogglePreviewZipExpanded,
         )
 
@@ -477,7 +485,6 @@ private fun SourceHeroCard(
     if (probe == null) return
 
     StudioCard(contentPadding = PaddingValues(12.dp)) {
-        // 16:9 thumbnail with gradient scrim & duration badge overlay
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -503,7 +510,6 @@ private fun SourceHeroCard(
                 )
             }
 
-            // Bottom dark scrim for legible duration badge
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -578,17 +584,22 @@ private fun SourceHeroCard(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            PillBadge("${probe.displayWidth}×${probe.displayHeight}", c.elevated, c.textPrimary, tabular = true)
-            PillBadge(StorageUtils.formatBytes(probe.fileSizeBytes), c.elevated, c.textSecondary, tabular = true)
-            PillBadge(probe.videoCodec.uppercase(Locale.ROOT), c.elevated, c.textSecondary)
             PillBadge(
-                String.format(Locale.US, "%.2f fps", probe.frameRate),
+                text = "Detected: ${probe.detectedTier.label}",
+                containerColor = c.primaryContainer,
+                contentColor = c.primary,
+            )
+            PillBadge("${probe.displayWidth}×${probe.displayHeight}", c.elevated, c.textPrimary, tabular = true)
+            PillBadge(
+                String.format(Locale.US, "%.0f fps", probe.frameRate),
                 c.elevated,
                 c.textSecondary,
                 tabular = true,
             )
+            PillBadge(StorageUtils.formatBytes(probe.fileSizeBytes), c.elevated, c.textSecondary, tabular = true)
+            PillBadge(probe.videoCodec.uppercase(Locale.ROOT), c.elevated, c.textSecondary)
             if (probe.rotationDegrees != 0) {
-                PillBadge("${probe.rotationDegrees}°", c.primaryContainer, c.primary, tabular = true)
+                PillBadge("${probe.rotationDegrees}°", c.elevated, c.textSecondary, tabular = true)
             }
             if (probe.hasAudio) {
                 PillBadge(
@@ -707,16 +718,20 @@ private fun OutputIdentityCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ExportFormatsCard(
     state: StudioUiState,
-    onToggleMp4Quality: (QualityPreset) -> Unit,
+    onToggleMp4Quality: (VideoQuality) -> Unit,
     onToggleExportHls: (Boolean) -> Unit,
-    onToggleHlsQuality: (QualityPreset) -> Unit,
+    onToggleHlsQuality: (VideoQuality) -> Unit,
+    onSelectAllHls: () -> Unit,
+    onSelectMobileLadderHls: () -> Unit,
     onTogglePreviewZipExpanded: () -> Unit,
 ) {
     val c = StudioTheme.colors
     val probe = state.probe
+    val available = state.availableQualities
 
     StudioCard {
         Text(
@@ -724,9 +739,17 @@ private fun ExportFormatsCard(
             style = MaterialTheme.typography.titleMedium,
             color = c.textPrimary,
         )
+        if (probe != null) {
+            Text(
+                text = "Showing qualities up to source resolution (${probe.detectedTier.label}) — upscaling disabled.",
+                style = MaterialTheme.typography.bodySmall,
+                color = c.textSecondary,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Section A — MP4 Files
+        // Section A — Responsive FlowRow MP4 Quality Grid (3 cards per row, wraps cleanly for 1080p/2K/4K)
         Text(
             text = "MP4 Files",
             style = MaterialTheme.typography.labelMedium,
@@ -734,63 +757,61 @@ private fun ExportFormatsCard(
         )
         Spacer(modifier = Modifier.height(8.dp))
 
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
+            maxItemsInEachRow = 3,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            QualityPreset.entries.forEach { quality ->
-                val upscaleBlocked = probe != null && FfmpegCommandBuilder.isUpscaleBlocked(probe, quality)
-                val isStreamCopy = quality == QualityPreset.P720 &&
-                    probe != null &&
-                    FfmpegCommandBuilder.canStreamCopy720p(probe, state.forceAlignedKeyframes720p)
-                val selected = quality in state.mp4Qualities && !upscaleBlocked
+            available.forEach { quality ->
+                val isStreamCopy = probe != null &&
+                    FfmpegCommandBuilder.canStreamCopyTier(probe, quality, state.forceAlignedKeyframesOnSource)
+                val selected = quality in state.mp4Qualities
+                val cardTitle = if (quality == VideoQuality.SD_240 && probe != null) {
+                    "Original"
+                } else {
+                    quality.label
+                }
+                val cardSub = when {
+                    isStreamCopy -> "Copy"
+                    quality == VideoQuality.SD_240 && probe != null -> "${probe.displayWidth}×${probe.displayHeight}"
+                    else -> "CRF ${quality.crf}"
+                }
 
                 Surface(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = !state.isRunning && !upscaleBlocked) {
+                        .clickable(enabled = !state.isRunning) {
                             onToggleMp4Quality(quality)
                         },
                     shape = RoundedCornerShape(12.dp),
-                    color = when {
-                        upscaleBlocked -> c.canvas.copy(alpha = 0.5f)
-                        selected -> c.primaryContainer
-                        else -> c.elevated
-                    },
+                    color = if (selected) c.primaryContainer else c.elevated,
                     border = BorderStroke(
                         width = if (selected) 1.5.dp else 1.dp,
                         color = if (selected) c.primary else c.cardBorder,
                     ),
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Text(
-                            text = quality.label,
+                            text = cardTitle,
                             style = MaterialTheme.typography.titleMedium.merge(TabularNumberStyle),
                             fontWeight = FontWeight.Bold,
-                            color = when {
-                                upscaleBlocked -> c.textMuted
-                                selected -> c.primary
-                                else -> c.textPrimary
-                            },
+                            color = if (selected) c.primary else c.textPrimary,
+                            maxLines = 1,
                         )
                         if (isStreamCopy) {
                             PillBadge("Copy", c.tealContainer, c.teal)
-                        } else if (upscaleBlocked) {
-                            Text(
-                                text = "Too high",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = c.textMuted,
-                            )
                         } else {
                             Text(
-                                text = "CRF ${quality.crf}",
+                                text = cardSub,
                                 style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
                                 color = c.textSecondary,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -798,13 +819,33 @@ private fun ExportFormatsCard(
             }
         }
 
-        if (probe != null && QualityPreset.entries.any { FfmpegCommandBuilder.isUpscaleBlocked(probe, it) }) {
-            Text(
-                text = "Higher resolutions disabled to prevent upscaling (${probe.shortEdge}p source).",
-                style = MaterialTheme.typography.bodySmall,
-                color = c.textMuted,
-                modifier = Modifier.padding(top = 6.dp),
-            )
+        // Advisory banner when 2K or 4K is selected for re-encoding (not stream copy)
+        if (state.hasHighResReencodeSelected) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                color = c.warningContainer,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, c.warning.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_warning),
+                        contentDescription = null,
+                        tint = c.warning,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Re-encoding 2K/4K on mobile takes longer and uses more battery. Keep the screen unlocked or charger connected for long videos.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.warning,
+                    )
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -846,20 +887,51 @@ private fun ExportFormatsCard(
 
         AnimatedVisibility(visible = state.exportHlsZip) {
             Column(modifier = Modifier.padding(top = 8.dp)) {
-                Row(
+                // Quick-select helpers when source >= 1080p
+                if (probe != null && probe.detectedTier.rank >= VideoQuality.FHD_1080.rank) {
+                    Row(
+                        modifier = Modifier.padding(bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PillBadge(
+                            text = "Select All",
+                            containerColor = c.elevated,
+                            contentColor = c.textPrimary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(enabled = !state.isRunning, onClick = onSelectAllHls),
+                        )
+                        PillBadge(
+                            text = "Mobile Ladder (≤1080p)",
+                            containerColor = c.tealContainer,
+                            contentColor = c.teal,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(enabled = !state.isRunning, onClick = onSelectMobileLadderHls),
+                        )
+                    }
+                }
+
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    listOf(QualityPreset.P720, QualityPreset.P480, QualityPreset.P360).forEach { quality ->
-                        val upscaleBlocked = probe != null && FfmpegCommandBuilder.isUpscaleBlocked(probe, quality)
-                        val selected = quality in state.hlsQualities && !upscaleBlocked
+                    available.sortedByDescending { it.rank }.forEach { quality ->
+                        val selected = quality in state.hlsQualities
+                        val isStreamCopy = probe != null &&
+                            FfmpegCommandBuilder.canStreamCopyTier(probe, quality, state.forceAlignedKeyframesOnSource)
+                        val label = buildString {
+                            append(quality.displayChipLabel(probe))
+                            if (isStreamCopy) append(" • Copy")
+                        }
                         FilterChip(
                             selected = selected,
                             onClick = { onToggleHlsQuality(quality) },
-                            enabled = !state.isRunning && !upscaleBlocked,
+                            enabled = !state.isRunning,
                             label = {
                                 Text(
-                                    quality.label,
+                                    label,
                                     style = TabularNumberStyle,
                                     fontWeight = FontWeight.Medium,
                                 )
@@ -872,7 +944,7 @@ private fun ExportFormatsCard(
                                 labelColor = c.textSecondary,
                             ),
                             border = FilterChipDefaults.filterChipBorder(
-                                enabled = !state.isRunning && !upscaleBlocked,
+                                enabled = !state.isRunning,
                                 selected = selected,
                                 borderColor = c.cardBorder,
                                 selectedBorderColor = c.teal,
@@ -883,7 +955,6 @@ private fun ExportFormatsCard(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Expandable Preview ZIP Structure Accordion
                 Surface(
                     color = c.elevated,
                     shape = RoundedCornerShape(12.dp),
@@ -929,9 +1000,7 @@ private fun ExportFormatsCard(
                             enter = expandVertically(),
                             exit = shrinkVertically(),
                         ) {
-                            val allowedSelected = state.hlsQualities.filterNot {
-                                probe != null && FfmpegCommandBuilder.isUpscaleBlocked(probe, it)
-                            }.toSet()
+                            val allowedSelected = state.hlsQualities.intersect(available.toSet())
                             val treeLines = HlsManifestGenerator.buildZipPreviewLines(
                                 outputId = state.effectiveOutputId,
                                 selectedQualities = allowedSelected,
@@ -1054,7 +1123,7 @@ private fun StickyConvertBar(
                                 Spacer(modifier = Modifier.width(5.dp))
                             }
                             Text(
-                                text = "Est. needed: ~${StorageUtils.formatBytes(probe.recommendedDiskBytes)}",
+                                text = "Est. needed (${state.requiredStorageMultiplierLabel}): ~${StorageUtils.formatBytes(state.recommendedDiskBytes)}",
                                 style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
                                 color = if (lowSpace) c.warning else c.textSecondary,
                             )

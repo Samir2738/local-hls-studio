@@ -9,14 +9,15 @@ import androidx.lifecycle.viewModelScope
 import com.local.hlsstudio.data.HistoryRepository
 import com.local.hlsstudio.data.model.ConversionRequest
 import com.local.hlsstudio.data.model.EncodePreset
+import com.local.hlsstudio.data.model.EncoderEngine
 import com.local.hlsstudio.data.model.ExportHistoryEntry
 import com.local.hlsstudio.data.model.HlsAudioMode
 import com.local.hlsstudio.data.model.JobStateBus
 import com.local.hlsstudio.data.model.JobStatus
 import com.local.hlsstudio.data.model.LiveJobSnapshot
-import com.local.hlsstudio.data.model.QualityPreset
 import com.local.hlsstudio.data.model.SegmentDuration
 import com.local.hlsstudio.data.model.VideoProbeResult
+import com.local.hlsstudio.data.model.VideoQuality
 import com.local.hlsstudio.media.FfmpegCommandBuilder
 import com.local.hlsstudio.media.MediaEngineFactory
 import com.local.hlsstudio.media.StorageUtils
@@ -56,22 +57,23 @@ data class StudioUiState(
     val importError: String? = null,
     val freeStorageBytes: Long = 0L,
     val cacheSizeBytes: Long = 0L,
-    val mp4Qualities: Set<QualityPreset> = setOf(
-        QualityPreset.P360,
-        QualityPreset.P480,
-        QualityPreset.P720,
+    val mp4Qualities: Set<VideoQuality> = setOf(
+        VideoQuality.SD_360,
+        VideoQuality.SD_480,
+        VideoQuality.HD_720,
     ),
     val exportHlsZip: Boolean = true,
-    val hlsQualities: Set<QualityPreset> = setOf(
-        QualityPreset.P360,
-        QualityPreset.P480,
-        QualityPreset.P720,
+    val hlsQualities: Set<VideoQuality> = setOf(
+        VideoQuality.SD_360,
+        VideoQuality.SD_480,
+        VideoQuality.HD_720,
     ),
     val encodePreset: EncodePreset = EncodePreset.ULTRAFAST,
+    val encoderEngine: EncoderEngine = EncoderEngine.SOFTWARE,
     val segmentDuration: SegmentDuration = SegmentDuration.SIX,
     val audioMode: HlsAudioMode = HlsAudioMode.MUXED,
     val zeroPadSegments: Boolean = true,
-    val forceAlignedKeyframes720p: Boolean = false,
+    val forceAlignedKeyframesOnSource: Boolean = false,
     val previewZipExpanded: Boolean = false,
     val settingsSheetOpen: Boolean = false,
     val logExpanded: Boolean = false,
@@ -81,6 +83,37 @@ data class StudioUiState(
     val toastMessage: String? = null,
     val liveJob: LiveJobSnapshot = LiveJobSnapshot(),
 ) {
+    val availableQualities: List<VideoQuality>
+        get() = probe?.let { VideoQuality.availableFor(it.detectedTier) }
+            ?: listOf(VideoQuality.SD_360, VideoQuality.SD_480, VideoQuality.HD_720)
+
+    val selectedStepAQualities: Set<VideoQuality>
+        get() = if (exportHlsZip) mp4Qualities + hlsQualities else mp4Qualities
+
+    val recommendedDiskBytes: Long
+        get() {
+            val p = probe ?: return 0L
+            return FfmpegCommandBuilder.computeRequiredStorageBytes(
+                probe = p,
+                selectedStepAQualities = selectedStepAQualities,
+                forceAlignedKeyframesOnSource = forceAlignedKeyframesOnSource,
+            )
+        }
+
+    val requiredStorageMultiplierLabel: String
+        get() {
+            val p = probe ?: return "3×"
+            return if (p.fileSizeBytes > 0L && recommendedDiskBytes >= p.fileSizeBytes * 4L) "4×" else "3×"
+        }
+
+    val hasHighResReencodeSelected: Boolean
+        get() {
+            val p = probe ?: return false
+            return selectedStepAQualities.any { q ->
+                q.isHighResolution && !FfmpegCommandBuilder.canStreamCopyTier(p, q, forceAlignedKeyframesOnSource)
+            }
+        }
+
     val effectiveOutputId: String
         get() = StorageUtils.sanitizeOutputId(outputIdInput.ifBlank { sourceDisplayName ?: "video" })
 
@@ -94,7 +127,7 @@ data class StudioUiState(
             liveJob.status == JobStatus.FAILED
 
     val hasEnoughRecommendedSpace: Boolean
-        get() = probe == null || freeStorageBytes >= probe.recommendedDiskBytes
+        get() = probe == null || freeStorageBytes >= recommendedDiskBytes
 
     val canConvert: Boolean
         get() = !isRunning &&
@@ -105,7 +138,11 @@ data class StudioUiState(
             (mp4Qualities.isNotEmpty() || (exportHlsZip && hlsQualities.isNotEmpty()))
 
     val settingsSummaryText: String
-        get() = "${encodePreset.displayLabel} • ${segmentDuration.displayLabel} segments • ${audioMode.shortLabel}"
+        get() = if (encoderEngine == EncoderEngine.HARDWARE) {
+            "${encoderEngine.shortLabel} • ${segmentDuration.displayLabel} • ${audioMode.shortLabel}"
+        } else {
+            "${encodePreset.displayLabel} • ${encoderEngine.shortLabel} • ${segmentDuration.displayLabel} • ${audioMode.shortLabel}"
+        }
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -207,7 +244,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             JobStateBus.resetToIdle()
-            replaceThumbnail(null)
+            _uiState.update { it.copy(thumbnail = null) }
 
             val newJobId = UUID.randomUUID().toString().take(12)
             val displayName = withContext(Dispatchers.IO) {
@@ -235,7 +272,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             try {
-                val copiedBytes = StorageUtils.copyUriToFile(
+                StorageUtils.copyUriToFile(
                     context = appContext,
                     uri = uri,
                     destFile = destFile,
@@ -258,21 +295,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         importProgress = 1f,
-                        importStatusText = "Inspecting streams & extracting preview...",
+                        importStatusText = "Detecting source resolution & extracting preview...",
                     )
                 }
 
                 val probeResult = probeHelper.probe(destFile.absolutePath).getOrElse { throw it }
                 val thumb = ThumbnailHelper.extractThumbnail(destFile.absolutePath)
 
-                val allowedMp4 = _uiState.value.mp4Qualities
-                    .filterNot { FfmpegCommandBuilder.isUpscaleBlocked(probeResult, it) }
-                    .toSet()
-                    .ifEmpty { setOf(QualityPreset.P720) }
-                val allowedHls = _uiState.value.hlsQualities
-                    .filterNot { FfmpegCommandBuilder.isUpscaleBlocked(probeResult, it) }
-                    .toSet()
-                    .ifEmpty { setOf(QualityPreset.P720) }
+                // Reset previously selected qualities cleanly using smart defaults for the detected tier.
+                val defaultSet = VideoQuality.defaultSelectionFor(probeResult.detectedTier)
+                val recommendedBytes = FfmpegCommandBuilder.computeRequiredStorageBytes(
+                    probe = probeResult,
+                    selectedStepAQualities = defaultSet,
+                    forceAlignedKeyframesOnSource = _uiState.value.forceAlignedKeyframesOnSource,
+                )
 
                 val freeBytes = withContext(Dispatchers.IO) {
                     StorageUtils.getFreeInternalBytes(appContext.cacheDir)
@@ -281,22 +317,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     StorageUtils.getDirectorySizeBytes(StorageUtils.workRootDir(appContext.cacheDir))
                 }
 
-                replaceThumbnail(thumb)
                 _uiState.update {
                     it.copy(
                         stagedJobId = newJobId,
                         stagedInputPath = destFile.absolutePath,
                         probe = probeResult,
+                        thumbnail = thumb,
                         isImporting = false,
                         importProgress = 1f,
                         importStatusText = "",
                         importError = null,
                         freeStorageBytes = freeBytes,
                         cacheSizeBytes = cacheBytes,
-                        mp4Qualities = allowedMp4,
-                        hlsQualities = allowedHls,
-                        toastMessage = if (freeBytes < copiedBytes * 3L) {
-                            "Low storage warning: less than 3× video size available."
+                        mp4Qualities = defaultSet,
+                        hlsQualities = defaultSet,
+                        toastMessage = if (freeBytes < recommendedBytes) {
+                            "Low storage warning: less than recommended free space available."
                         } else {
                             null
                         },
@@ -324,7 +360,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun toggleMp4Quality(quality: QualityPreset) {
+    fun toggleMp4Quality(quality: VideoQuality) {
         val probe = _uiState.value.probe
         if (probe != null && FfmpegCommandBuilder.isUpscaleBlocked(probe, quality)) return
         _uiState.update { state ->
@@ -341,7 +377,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(exportHlsZip = enabled) }
     }
 
-    fun toggleHlsQuality(quality: QualityPreset) {
+    fun toggleHlsQuality(quality: VideoQuality) {
         val probe = _uiState.value.probe
         if (probe != null && FfmpegCommandBuilder.isUpscaleBlocked(probe, quality)) return
         _uiState.update { state ->
@@ -354,8 +390,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun selectAllHlsQualities() {
+        val available = _uiState.value.availableQualities.toSet()
+        _uiState.update { it.copy(hlsQualities = available) }
+    }
+
+    fun selectMobileLadderHls() {
+        val mobile = _uiState.value.availableQualities
+            .filter { it.rank <= VideoQuality.FHD_1080.rank }
+            .toSet()
+        if (mobile.isNotEmpty()) {
+            _uiState.update { it.copy(hlsQualities = mobile) }
+        }
+    }
+
     fun selectEncodePreset(preset: EncodePreset) {
         _uiState.update { it.copy(encodePreset = preset) }
+    }
+
+    fun selectEncoderEngine(engine: EncoderEngine) {
+        _uiState.update { it.copy(encoderEngine = engine) }
     }
 
     fun selectSegmentDuration(duration: SegmentDuration) {
@@ -370,8 +424,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(zeroPadSegments = enabled) }
     }
 
-    fun toggleForceAlignedKeyframes720p(enabled: Boolean) {
-        _uiState.update { it.copy(forceAlignedKeyframes720p = enabled) }
+    fun toggleForceAlignedKeyframesOnSource(enabled: Boolean) {
+        _uiState.update { it.copy(forceAlignedKeyframesOnSource = enabled) }
     }
 
     fun togglePreviewZipExpanded() {
@@ -425,10 +479,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             exportHlsZip = state.exportHlsZip,
             hlsQualities = state.hlsQualities,
             encodePreset = state.encodePreset,
+            encoderEngine = state.encoderEngine,
             segmentDuration = state.segmentDuration,
             audioMode = state.audioMode,
             zeroPadSegments = state.zeroPadSegments,
-            forceAlignedKeyframes720p = state.forceAlignedKeyframes720p,
+            forceAlignedKeyframesOnSource = state.forceAlignedKeyframesOnSource,
         )
 
         _uiState.update { it.copy(selectedTab = StudioTab.STUDIO, logExpanded = false) }
@@ -442,7 +497,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetToNewVideo(openExportsTab: Boolean = false) {
         JobStateBus.resetToIdle()
-        replaceThumbnail(null)
         _uiState.update {
             it.copy(
                 selectedTab = if (openExportsTab) StudioTab.EXPORTS else StudioTab.STUDIO,
@@ -450,6 +504,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 stagedInputPath = null,
                 sourceDisplayName = null,
                 outputIdInput = "",
+                thumbnail = null,
                 probe = null,
                 importError = null,
                 logExpanded = false,
@@ -476,11 +531,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 StorageUtils.getFreeInternalBytes(appContext.cacheDir)
             }
             JobStateBus.resetToIdle()
-            replaceThumbnail(null)
             _uiState.update {
                 it.copy(
                     stagedJobId = null,
                     stagedInputPath = null,
+                    thumbnail = null,
                     probe = null,
                     sourceDisplayName = null,
                     outputIdInput = "",
@@ -531,10 +586,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             _uiState.update { it.copy(freeStorageBytes = free, cacheSizeBytes = cache) }
         }
-    }
-
-    private fun replaceThumbnail(newBitmap: Bitmap?) {
-        _uiState.update { it.copy(thumbnail = newBitmap) }
     }
 
     private fun showMessage(message: String) {
