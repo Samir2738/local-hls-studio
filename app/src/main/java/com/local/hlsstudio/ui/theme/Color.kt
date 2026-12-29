@@ -12,6 +12,7 @@ data class StudioColors(
     val cardBorder: Color,
     val elevated: Color,
     val primary: Color,
+    val primaryAccent: Color,
     val primaryContainer: Color,
     val onPrimary: Color,
     val teal: Color,
@@ -31,35 +32,37 @@ data class StudioColors(
 
 val DarkStudioColors = StudioColors(
     isDark = true,
-    canvas = Color(0xFF0D1015),
-    card = Color(0xFF161B22),
-    cardBorder = Color(0xFF262D38),
-    elevated = Color(0xFF1F2630),
+    canvas = Color(0xFF0A0D14),
+    card = Color(0xFF131822),
+    cardBorder = Color(0xFF232B3A),
+    elevated = Color(0xFF1B2230),
     primary = Color(0xFF6366F1),          // Indigo
-    primaryContainer = Color(0xFF1E1F45),
+    primaryAccent = Color(0xFF8B5CF6),    // Violet gradient end
+    primaryContainer = Color(0xFF1E1F47),
     onPrimary = Color(0xFFFFFFFF),
     teal = Color(0xFF14B8A6),             // Teal
-    tealContainer = Color(0xFF0F2F2E),
+    tealContainer = Color(0xFF0E2F2E),
     success = Color(0xFF22C55E),          // Emerald
-    successContainer = Color(0xFF102A1C),
+    successContainer = Color(0xFF0F2B1C),
     warning = Color(0xFFF59E0B),          // Amber
-    warningContainer = Color(0xFF33240B),
+    warningContainer = Color(0xFF33230A),
     danger = Color(0xFFEF4444),           // Coral Red
-    dangerContainer = Color(0xFF351618),
-    textPrimary = Color(0xFFF1F5F9),
-    textSecondary = Color(0xFF9AA5B4),
-    textMuted = Color(0xFF647080),
-    consoleBg = Color(0xFF090C10),
+    dangerContainer = Color(0xFF36161A),
+    textPrimary = Color(0xFFF8FAFC),
+    textSecondary = Color(0xFF9AA7B8),
+    textMuted = Color(0xFF64748B),
+    consoleBg = Color(0xFF070A0F),
     consoleText = Color(0xFFCBD5E1),
 )
 
 val LightStudioColors = StudioColors(
     isDark = false,
-    canvas = Color(0xFFF3F5F9),
+    canvas = Color(0xFFF4F6FB),
     card = Color(0xFFFFFFFF),
     cardBorder = Color(0xFFE2E8F0),
-    elevated = Color(0xFFEEF2F7),
+    elevated = Color(0xFFEDF1F7),
     primary = Color(0xFF4F46E5),
+    primaryAccent = Color(0xFF7C3AED),
     primaryContainer = Color(0xFFE0E7FF),
     onPrimary = Color(0xFFFFFFFF),
     teal = Color(0xFF0D9488),

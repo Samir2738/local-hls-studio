@@ -114,6 +114,37 @@ class ConversionForegroundService : Service() {
                 return START_NOT_STICKY
             }
 
+            ACTION_MERGE -> {
+                val request = extractMergeRequest(intent)
+                if (request == null) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                if (activeJob?.isActive == true) {
+                    JobStateBus.appendLog("[Studio] A job is already running sequentially; ignoring duplicate start.")
+                    return START_NOT_STICKY
+                }
+                cancelledByUser.set(false)
+                timedOut.set(false)
+                currentJobId = request.jobId
+
+                startForegroundCompat(
+                    buildProgressNotification(
+                        stage = "Merging ${request.outputId}...",
+                        detail = "${request.clips.size} video clips",
+                        percent = 0,
+                        indeterminate = true,
+                    ),
+                )
+
+                activeJob = serviceScope.launch {
+                    pipelineMutex.withLock {
+                        runMergePipeline(request)
+                    }
+                }
+                return START_NOT_STICKY
+            }
+
             else -> {
                 if (activeJob?.isActive != true) {
                     stopSelf()
@@ -611,6 +642,9 @@ class ConversionForegroundService : Service() {
                 files = exportedFiles.toList(),
             )
             runCatching { HistoryRepository.addEntry(this@ConversionForegroundService, historyEntry) }
+            if (request.consumesHdUnlockCredit) {
+                runCatching { HistoryRepository.consumeHdUnlockCredit(this@ConversionForegroundService) }
+            }
 
             JobStateBus.appendLog("[Done] Exported ${exportedFiles.size} file(s) to $outputFolder")
             JobStateBus.markCompleted(outputFolder, exportedFiles, finalElapsed)
@@ -806,12 +840,281 @@ class ConversionForegroundService : Service() {
         notificationManager.createNotificationChannel(channel)
     }
 
+    private suspend fun runMergePipeline(request: com.local.hlsstudio.data.model.MergeRequest) {
+        val startedAtMs = SystemClock.elapsedRealtime()
+        val mergeWorkDir = StorageUtils.jobWorkDir(cacheDir, request.jobId)
+        val studioJobId = if (request.sendToStudioAfterMerge) UUID.randomUUID().toString().take(12) else null
+        val targetOutFile = if (studioJobId != null) {
+            File(StorageUtils.jobWorkDir(cacheDir, studioJobId), "input.mp4")
+        } else {
+            File(mergeWorkDir, "${request.outputId}_merged.mp4")
+        }
+        targetOutFile.parentFile?.mkdirs()
+
+        fun elapsedMs() = (SystemClock.elapsedRealtime() - startedAtMs).coerceAtLeast(0L)
+
+        JobStateBus.beginJob(
+            jobId = request.jobId,
+            outputId = request.outputId,
+            initialStage = "Checking clips...",
+            jobKind = com.local.hlsstudio.data.model.JobKind.MERGE,
+        )
+        acquireWakeLock()
+
+        var succeededForStudio = false
+        try {
+            if (request.clips.size < 2) {
+                throw IllegalStateException("Please add at least 2 videos to merge.")
+            }
+            val missing = request.clips.firstOrNull { !File(it.filePath).exists() }
+            if (missing != null) {
+                throw IllegalStateException("Missing clip: ${missing.displayName}. Please add it again.")
+            }
+
+            val totalDurationMs = request.compatibility.totalDurationMs.coerceAtLeast(1L)
+            val totalInputBytes = request.compatibility.totalInputBytes
+            val freeBytes = StorageUtils.getFreeInternalBytes(cacheDir)
+            if (freeBytes < totalInputBytes) {
+                throw IllegalStateException(
+                    "Not enough storage space: ${StorageUtils.formatBytes(freeBytes)} free, need at least ${StorageUtils.formatBytes(totalInputBytes)}.",
+                )
+            }
+
+            val compat = request.compatibility
+            JobStateBus.markStageCompleted(
+                PipelineStage.INSPECTING,
+                "${request.clips.size} clips • ${StorageUtils.formatDuration(totalDurationMs)}",
+            )
+            JobStateBus.appendLog("[Merge] ${request.clips.size} clips | canStreamCopy=${compat.canStreamCopy} | ${compat.reason}")
+
+            fun reportMerge(
+                stageEnum: PipelineStage,
+                stageLabel: String,
+                detail: String,
+                stepProgress: Float,
+                overallProgress: Float,
+                speedLabel: String? = null,
+                forceNotify: Boolean = false,
+            ) {
+                val elapsed = elapsedMs()
+                val eta = if (overallProgress >= 0.04f && elapsed >= 1200L && overallProgress < 0.995f) {
+                    ((elapsed.toDouble() / overallProgress.toDouble()) * (1.0 - overallProgress.toDouble()))
+                        .toLong().coerceAtLeast(0L)
+                } else {
+                    null
+                }
+                JobStateBus.updateProgress(
+                    activeStage = stageEnum,
+                    stageLabel = stageLabel,
+                    detailLabel = detail,
+                    stepProgress = stepProgress,
+                    overallProgress = overallProgress,
+                    speedLabel = speedLabel,
+                    etaMs = eta,
+                    elapsedMs = elapsed,
+                )
+                maybeNotifyProgress(
+                    stage = stageLabel,
+                    detail = detail,
+                    percent = (overallProgress * 100f).toInt().coerceIn(0, 100),
+                    indeterminate = false,
+                    force = forceNotify,
+                )
+            }
+
+            val stageLabel = if (compat.canStreamCopy) "Joining clips..." else "Merging videos..."
+            val modeDetail = if (compat.canStreamCopy) "Instant Fast Join" else "Matching format (${compat.targetWidth}×${compat.targetHeight})"
+
+            var cmd: List<String>
+            val preferHw = !compat.canStreamCopy && request.encoderEngine == EncoderEngine.HARDWARE
+            if (compat.canStreamCopy) {
+                val concatFile = File(mergeWorkDir, "concat.txt")
+                concatFile.writeText(
+                    FfmpegCommandBuilder.buildConcatListContent(request.clips.map { it.filePath }),
+                )
+                cmd = FfmpegCommandBuilder.buildMergeFastCopyCommand(
+                    concatListPath = concatFile.absolutePath,
+                    outputPath = targetOutFile.absolutePath,
+                )
+            } else {
+                cmd = FfmpegCommandBuilder.buildMergeReencodeCommand(
+                    clips = request.clips,
+                    compatibility = compat,
+                    outputPath = targetOutFile.absolutePath,
+                    encodePreset = request.encodePreset,
+                    useHardwareEncoder = preferHw,
+                )
+            }
+
+            JobStateBus.appendLog("ffmpeg ${cmd.joinToString(" ")}")
+            reportMerge(PipelineStage.ENCODING_MP4, stageLabel, modeDetail, 0f, 0.02f, forceNotify = true)
+
+            var result = mediaEngine.execute(
+                arguments = cmd,
+                onLog = { line -> JobStateBus.appendLog(line) },
+                onProgress = { progress ->
+                    val ratio = (progress.timeMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 0.99f)
+                    val speedTxt = if (progress.speed > 0.0) {
+                        String.format(Locale.US, "%.2f×", progress.speed)
+                    } else {
+                        null
+                    }
+                    reportMerge(
+                        PipelineStage.ENCODING_MP4,
+                        stageLabel,
+                        modeDetail,
+                        ratio,
+                        0.05f + ratio * (if (request.sendToStudioAfterMerge) 0.92f else 0.78f),
+                        speedLabel = speedTxt,
+                    )
+                },
+            )
+
+            if (result.isCancelled || cancelledByUser.get() || timedOut.get()) {
+                throw CancellationException("Cancelled during merge")
+            }
+
+            // Fallback from hardware MediaCodec to libx264 on merge failure
+            if (preferHw && (!result.isSuccess || !targetOutFile.exists() || targetOutFile.length() <= 0L)) {
+                targetOutFile.delete()
+                JobStateBus.appendLog("[Fallback] h264_mediacodec merge failed (code ${result.returnCode}); retrying with libx264...")
+                cmd = FfmpegCommandBuilder.buildMergeReencodeCommand(
+                    clips = request.clips,
+                    compatibility = compat,
+                    outputPath = targetOutFile.absolutePath,
+                    encodePreset = request.encodePreset,
+                    useHardwareEncoder = false,
+                )
+                JobStateBus.appendLog("ffmpeg ${cmd.joinToString(" ")}")
+                result = mediaEngine.execute(
+                    arguments = cmd,
+                    onLog = { line -> JobStateBus.appendLog(line) },
+                    onProgress = { progress ->
+                        val ratio = (progress.timeMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 0.99f)
+                        val speedTxt = if (progress.speed > 0.0) {
+                            String.format(Locale.US, "%.2f×", progress.speed)
+                        } else {
+                            null
+                        }
+                        reportMerge(
+                            PipelineStage.ENCODING_MP4,
+                            stageLabel,
+                            "Standard mode (${request.encodePreset.displayLabel} speed)",
+                            ratio,
+                            0.05f + ratio * (if (request.sendToStudioAfterMerge) 0.92f else 0.78f),
+                            speedLabel = speedTxt,
+                        )
+                    },
+                )
+                if (result.isCancelled || cancelledByUser.get() || timedOut.get()) {
+                    throw CancellationException("Cancelled during merge")
+                }
+            }
+
+            if (!result.isSuccess || !targetOutFile.exists() || targetOutFile.length() <= 0L) {
+                JobStateBus.appendLog("[Error] Merge failed (code ${result.returnCode}): ${result.lastLogs.takeLast(300)}")
+                throw IllegalStateException("Could not merge these videos. Open Technical Details for more information.")
+            }
+
+            JobStateBus.markStageCompleted(PipelineStage.ENCODING_MP4, StorageUtils.formatBytes(targetOutFile.length()))
+            JobStateBus.markStageCompleted(PipelineStage.SLICING_HLS, if (request.sendToStudioAfterMerge) "Opening in Studio" else "Skipped (MP4 only)")
+
+            if (request.sendToStudioAfterMerge && studioJobId != null) {
+                succeededForStudio = true
+                val finalElapsed = elapsedMs()
+                JobStateBus.appendLog("[Done] Merged clip staged for Studio (${StorageUtils.formatBytes(targetOutFile.length())})")
+                JobStateBus.markCompleted(
+                    outputFolderLabel = "Ready in Studio",
+                    exportedFiles = emptyList(),
+                    elapsedMs = finalElapsed,
+                    mergedStagedPath = targetOutFile.absolutePath,
+                    mergedDisplayName = "${request.outputId}_merged.mp4",
+                    mergedJobId = studioJobId,
+                )
+                postTerminalNotification(
+                    title = "Videos merged • ${request.outputId}",
+                    text = "Ready to convert in Studio.",
+                )
+            } else {
+                ensureActiveOrCancelled()
+                val targetName = "${request.outputId}_merged.mp4"
+                reportMerge(PipelineStage.PACKAGING_EXPORTING, "Saving merged video...", targetName, 0f, 0.85f, forceNotify = true)
+                val info = MediaStoreExporter.exportFile(
+                    context = this@ConversionForegroundService,
+                    sourceFile = targetOutFile,
+                    sanitizedFolderName = request.outputId,
+                    targetFileName = targetName,
+                    mimeType = "video/mp4",
+                    onBytesCopied = { copied, total ->
+                        val ratio = (copied.toFloat() / total.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                        reportMerge(PipelineStage.PACKAGING_EXPORTING, "Saving merged video...", targetName, ratio, 0.85f + ratio * 0.14f)
+                    },
+                )
+                val historyEntry = ExportHistoryEntry(
+                    id = UUID.randomUUID().toString(),
+                    outputId = request.outputId,
+                    createdAtEpochMs = System.currentTimeMillis(),
+                    elapsedMs = elapsedMs(),
+                    outputFolder = info.relativeFolder,
+                    hasHlsZip = false,
+                    qualities = listOf("Merged MP4"),
+                    totalSizeBytes = info.sizeBytes,
+                    files = listOf(info),
+                )
+                runCatching { HistoryRepository.addEntry(this@ConversionForegroundService, historyEntry) }
+                JobStateBus.appendLog("[Done] Exported $targetName to ${info.relativeFolder}")
+                JobStateBus.markCompleted(info.relativeFolder, listOf(info), elapsedMs())
+                postTerminalNotification(
+                    title = "Merge complete • ${request.outputId}",
+                    text = "Saved $targetName to ${info.relativeFolder}",
+                )
+            }
+        } catch (_: CancellationException) {
+            val message = if (timedOut.get()) {
+                "Stopped: Android background processing time limit reached."
+            } else {
+                "Temporary files cleaned up."
+            }
+            if (timedOut.get()) {
+                JobStateBus.markFailed(message, elapsedMs())
+                postTerminalNotification("Merge stopped", message)
+            } else {
+                JobStateBus.markCancelled(elapsedMs())
+                postTerminalNotification("Merge cancelled", message)
+            }
+        } catch (t: Throwable) {
+            val err = t.message?.takeIf { it.isNotBlank() } ?: "Unexpected error while merging videos."
+            JobStateBus.appendLog("[Error] $err")
+            JobStateBus.markFailed(err, elapsedMs())
+            postTerminalNotification("Merge failed", err)
+        } finally {
+            StorageUtils.deleteJobWorkDir(cacheDir, request.jobId)
+            if (studioJobId != null && !succeededForStudio) {
+                StorageUtils.deleteJobWorkDir(cacheDir, studioJobId)
+            }
+            releaseWakeLock()
+            currentJobId = null
+            activeJob = null
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun extractRequest(intent: Intent): ConversionRequest? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getSerializableExtra(EXTRA_REQUEST, ConversionRequest::class.java)
         } else {
             intent.getSerializableExtra(EXTRA_REQUEST) as? ConversionRequest
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractMergeRequest(intent: Intent): com.local.hlsstudio.data.model.MergeRequest? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getSerializableExtra(EXTRA_MERGE_REQUEST, com.local.hlsstudio.data.model.MergeRequest::class.java)
+        } else {
+            intent.getSerializableExtra(EXTRA_MERGE_REQUEST) as? com.local.hlsstudio.data.model.MergeRequest
         }
     }
 
@@ -826,8 +1129,10 @@ class ConversionForegroundService : Service() {
 
     companion object {
         const val ACTION_START = "com.local.hlsstudio.action.START"
+        const val ACTION_MERGE = "com.local.hlsstudio.action.MERGE"
         const val ACTION_CANCEL = "com.local.hlsstudio.action.CANCEL"
         const val EXTRA_REQUEST = "extra_conversion_request"
+        const val EXTRA_MERGE_REQUEST = "extra_merge_request"
 
         private const val CHANNEL_ID = "local_hls_conversion"
         private const val NOTIFICATION_ID = 1001
@@ -840,6 +1145,18 @@ class ConversionForegroundService : Service() {
             val intent = Intent(context, ConversionForegroundService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_REQUEST, request)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun startMerge(context: Context, request: com.local.hlsstudio.data.model.MergeRequest) {
+            val intent = Intent(context, ConversionForegroundService::class.java).apply {
+                action = ACTION_MERGE
+                putExtra(EXTRA_MERGE_REQUEST, request)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)

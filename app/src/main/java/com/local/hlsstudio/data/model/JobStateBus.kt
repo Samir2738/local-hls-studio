@@ -18,17 +18,29 @@ object JobStateBus {
     private val _snapshot = MutableStateFlow(LiveJobSnapshot())
     val snapshot: StateFlow<LiveJobSnapshot> = _snapshot.asStateFlow()
 
-    fun beginJob(jobId: String, outputId: String, initialStage: String) {
+    fun beginJob(
+        jobId: String,
+        outputId: String,
+        initialStage: String,
+        jobKind: JobKind = JobKind.CONVERT,
+    ) {
         synchronized(lock) {
             ringBuffer.clear()
         }
         _snapshot.value = LiveJobSnapshot(
+            jobKind = jobKind,
             status = JobStatus.RUNNING,
             jobId = jobId,
             outputId = outputId,
             activeStage = PipelineStage.INSPECTING,
             completedStages = emptySet(),
-            stageSubLabels = mapOf(PipelineStage.INSPECTING to "Checking video & available storage..."),
+            stageSubLabels = mapOf(
+                PipelineStage.INSPECTING to if (jobKind == JobKind.MERGE) {
+                    "Checking clips & compatibility..."
+                } else {
+                    "Checking video & available storage..."
+                },
+            ),
             stageLabel = initialStage,
             overallProgress = 0f,
             stepProgress = 0f,
@@ -104,6 +116,9 @@ object JobStateBus {
         outputFolderLabel: String,
         exportedFiles: List<ExportedFileInfo>,
         elapsedMs: Long,
+        mergedStagedPath: String? = null,
+        mergedDisplayName: String? = null,
+        mergedJobId: String? = null,
     ) {
         _snapshot.update { current ->
             current.copy(
@@ -111,7 +126,11 @@ object JobStateBus {
                 activeStage = PipelineStage.PACKAGING_EXPORTING,
                 completedStages = PipelineStage.entries.toSet(),
                 stageLabel = "Completed",
-                detailLabel = "Saved ${exportedFiles.size} file(s) to $outputFolderLabel",
+                detailLabel = if (mergedStagedPath != null) {
+                    "Merged video ready in Studio."
+                } else {
+                    "Saved ${exportedFiles.size} file(s) to $outputFolderLabel"
+                },
                 stepProgress = 1f,
                 overallProgress = 1f,
                 speedLabel = null,
@@ -120,6 +139,9 @@ object JobStateBus {
                 outputFolderLabel = outputFolderLabel,
                 exportedFiles = exportedFiles,
                 elapsedMs = elapsedMs,
+                mergedStagedPath = mergedStagedPath,
+                mergedDisplayName = mergedDisplayName,
+                mergedJobId = mergedJobId,
             )
         }
     }

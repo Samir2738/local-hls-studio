@@ -24,8 +24,8 @@ android {
         applicationId = "io.github.samir2738.localhlsstudio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.3.0"
+        versionCode = 6
+        versionName = "1.4.0"
 
         // Ship both 64-bit (arm64-v8a) and 32-bit NEON (armeabi-v7a) so both modern
         // 64-bit phones and 32-bit Samsung/budget devices are supported.
@@ -132,6 +132,11 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
 
+    // Built-in offline HLS & MP4 preview player (zero INTERNET permission required)
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.exoplayer.hls)
+    implementation(libs.androidx.media3.ui)
+
     implementation(libs.kotlinx.coroutines.android)
 
     // -------------------------------------------------------------------------
@@ -140,6 +145,7 @@ dependencies {
     //   com.antonkarpenko:ffmpeg-kit-min-gpl:3.0.1
     // Closed-source LGPL alternative (MediaCodec H.264 encode + FFmpeg HLS mux):
     //   Swap to com.antonkarpenko:ffmpeg-kit-min:3.0.1 in gradle/libs.versions.toml
+    //   BEFORE integrating proprietary SDKs such as Google AdMob.
     // -------------------------------------------------------------------------
     implementation(libs.ffmpeg.kit.min.gpl)
 

@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,7 +32,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -43,6 +41,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.local.hlsstudio.R
+import com.local.hlsstudio.data.model.ExportedFileInfo
+import com.local.hlsstudio.data.model.JobKind
 import com.local.hlsstudio.data.model.JobStatus
 import com.local.hlsstudio.data.model.PipelineStage
 import com.local.hlsstudio.media.ShareHelper
@@ -56,6 +56,7 @@ fun ConversionProgressView(
     state: StudioUiState,
     onToggleLogExpanded: () -> Unit,
     onRequestCancel: () -> Unit,
+    onPreviewFile: (ExportedFileInfo) -> Unit,
     onDoneNewVideo: () -> Unit,
     onOpenExports: () -> Unit,
 ) {
@@ -77,6 +78,7 @@ fun ConversionProgressView(
             when (live.status) {
                 JobStatus.COMPLETED -> CompletionSummaryCard(
                     state = state,
+                    onPreviewFile = onPreviewFile,
                     onDoneNewVideo = onDoneNewVideo,
                     onOpenExports = onOpenExports,
                 )
@@ -111,10 +113,10 @@ private fun ActiveConversionCard(
 ) {
     val c = StudioTheme.colors
     val live = state.liveJob
+    val isMerge = live.jobKind == JobKind.MERGE
     val percent = (live.overallProgress * 100f).toInt().coerceIn(0, 100)
 
-    StudioCard(borderColor = c.primary.copy(alpha = 0.55f)) {
-        // Header with thumbnail, Output ID, circular progress ring
+    StudioCard(borderColor = (if (isMerge) c.teal else c.primary).copy(alpha = 0.55f)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -122,13 +124,13 @@ private fun ActiveConversionCard(
         ) {
             Box(
                 modifier = Modifier
-                    .width(96.dp)
+                    .width(88.dp)
                     .height(54.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(c.elevated),
                 contentAlignment = Alignment.Center,
             ) {
-                val bmp = state.thumbnail
+                val bmp = if (isMerge) state.mergeClips.firstOrNull()?.thumbnail else state.thumbnail
                 if (bmp != null && !bmp.isRecycled) {
                     Image(
                         bitmap = bmp.asImageBitmap(),
@@ -138,9 +140,9 @@ private fun ActiveConversionCard(
                     )
                 } else {
                     Icon(
-                        painter = painterResource(id = R.drawable.ic_video_file),
+                        painter = painterResource(id = if (isMerge) R.drawable.ic_merge else R.drawable.ic_video_file),
                         contentDescription = null,
-                        tint = c.textMuted,
+                        tint = if (isMerge) c.teal else c.textMuted,
                         modifier = Modifier.size(24.dp),
                     )
                 }
@@ -148,16 +150,16 @@ private fun ActiveConversionCard(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = live.outputId ?: state.effectiveOutputId,
+                    text = live.outputId ?: if (isMerge) state.effectiveMergeOutputId else state.effectiveOutputId,
                     style = MaterialTheme.typography.titleMedium,
                     color = c.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = live.stageLabel.ifBlank { "Starting..." },
+                    text = live.stageLabel.ifBlank { if (isMerge) "Merging clips..." else "Starting..." },
                     style = MaterialTheme.typography.bodySmall,
-                    color = c.primary,
+                    color = if (isMerge) c.teal else c.primary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -174,7 +176,7 @@ private fun ActiveConversionCard(
                 CircularProgressIndicator(
                     progress = { live.overallProgress.coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxSize(),
-                    color = c.primary,
+                    color = if (isMerge) c.teal else c.primary,
                     trackColor = c.elevated,
                     strokeWidth = 5.dp,
                 )
@@ -191,10 +193,18 @@ private fun ActiveConversionCard(
         HorizontalDivider(color = c.cardBorder)
         Spacer(modifier = Modifier.height(14.dp))
 
-        // 4-Stage Vertical Stepper
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val stages = PipelineStage.entries
-            stages.forEachIndexed { index, stage ->
+            val stages = if (isMerge) {
+                listOf(
+                    PipelineStage.INSPECTING to "Checking clips",
+                    PipelineStage.ENCODING_MP4 to "Merging clips into one MP4",
+                    PipelineStage.PACKAGING_EXPORTING to "Saving merged video",
+                )
+            } else {
+                PipelineStage.entries.map { it to it.title }
+            }
+
+            stages.forEachIndexed { index, (stage, title) ->
                 val isDone = stage in live.completedStages
                 val isActive = !isDone && live.activeStage == stage
                 val subLabel = live.stageSubLabels[stage].orEmpty()
@@ -229,15 +239,14 @@ private fun ActiveConversionCard(
                             ) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
-                                    color = c.primary,
+                                    color = if (isMerge) c.teal else c.primary,
                                     trackColor = c.elevated,
                                     strokeWidth = 2.4.dp,
                                 )
                             }
 
                             else -> Box(
-                                modifier = Modifier
-                                    .size(22.dp),
+                                modifier = Modifier.size(22.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Box(
@@ -267,7 +276,7 @@ private fun ActiveConversionCard(
                             .padding(bottom = if (index < stages.lastIndex) 14.dp else 2.dp),
                     ) {
                         Text(
-                            text = stage.title,
+                            text = title,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                             color = when {
@@ -310,7 +319,7 @@ private fun ActiveConversionCard(
                 modifier = Modifier.size(16.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Cancel Conversion", fontWeight = FontWeight.SemiBold)
+            Text(if (isMerge) "Cancel Merge" else "Cancel Conversion", fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -318,12 +327,16 @@ private fun ActiveConversionCard(
 @Composable
 private fun CompletionSummaryCard(
     state: StudioUiState,
+    onPreviewFile: (ExportedFileInfo) -> Unit,
     onDoneNewVideo: () -> Unit,
     onOpenExports: () -> Unit,
 ) {
     val c = StudioTheme.colors
     val live = state.liveJob
     val context = LocalContext.current
+    val isMerge = live.jobKind == JobKind.MERGE
+    val previewTarget = live.exportedFiles.firstOrNull { it.fileName.endsWith(".zip", ignoreCase = true) }
+        ?: live.exportedFiles.firstOrNull { it.fileName.endsWith(".mp4", ignoreCase = true) }
 
     StudioCard(borderColor = c.success.copy(alpha = 0.55f)) {
         Column(
@@ -346,7 +359,7 @@ private fun CompletionSummaryCard(
             }
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "Conversion Complete",
+                text = if (isMerge) "Merge Complete" else "Conversion Complete",
                 style = MaterialTheme.typography.titleLarge,
                 color = c.textPrimary,
             )
@@ -366,8 +379,23 @@ private fun CompletionSummaryCard(
             }
         }
 
-        if (live.exportedFiles.isNotEmpty()) {
+        if (previewTarget != null) {
             Spacer(modifier = Modifier.height(14.dp))
+            GradientPrimaryButton(
+                text = if (previewTarget.fileName.endsWith(".zip", ignoreCase = true)) {
+                    "Preview HLS Stream"
+                } else {
+                    "Preview Merged Video"
+                },
+                iconRes = R.drawable.ic_preview,
+                enabled = true,
+                tealVariant = true,
+                onClick = { onPreviewFile(previewTarget) },
+            )
+        }
+
+        if (live.exportedFiles.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
             HorizontalDivider(color = c.cardBorder)
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -405,6 +433,14 @@ private fun CompletionSummaryCard(
                                 color = c.textSecondary,
                             )
                         }
+                        IconButton(onClick = { onPreviewFile(file) }) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_preview),
+                                contentDescription = "Preview ${file.fileName}",
+                                tint = c.teal,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                         IconButton(onClick = { ShareHelper.shareFile(context, file) }) {
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_share),
@@ -418,7 +454,7 @@ private fun CompletionSummaryCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -442,7 +478,7 @@ private fun CompletionSummaryCard(
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = c.primary, contentColor = c.onPrimary),
             ) {
-                Text("Done / New Video", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                Text("Done / New", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
             }
         }
     }
@@ -456,6 +492,7 @@ private fun TerminalErrorCard(
     val c = StudioTheme.colors
     val live = state.liveJob
     val isCancelled = live.status == JobStatus.CANCELLED
+    val isMerge = live.jobKind == JobKind.MERGE
     val accent = if (isCancelled) c.warning else c.danger
     val bg = if (isCancelled) c.warningContainer else c.dangerContainer
 
@@ -478,7 +515,12 @@ private fun TerminalErrorCard(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (isCancelled) "Conversion Cancelled" else "Conversion Failed",
+                    text = when {
+                        isCancelled && isMerge -> "Merge Cancelled"
+                        isCancelled -> "Conversion Cancelled"
+                        isMerge -> "Merge Failed"
+                        else -> "Conversion Failed"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     color = accent,
                 )

@@ -67,6 +67,7 @@ import java.util.Locale
 fun ExportsScreen(
     state: StudioUiState,
     onClearTempCache: () -> Unit,
+    onPreviewFile: (com.local.hlsstudio.data.model.ExportedFileInfo) -> Unit,
     onRemoveHistoryOnly: (ExportHistoryEntry) -> Unit,
     onDeleteFilesAndEntry: (ExportHistoryEntry) -> Unit,
 ) {
@@ -161,7 +162,7 @@ fun ExportsScreen(
                             color = c.textPrimary,
                         )
                         Text(
-                            text = "Converted MP4 videos and streaming ZIP packages will appear here for easy sharing.",
+                            text = "Converted MP4 videos, merged clips, and streaming ZIP packages will appear here for easy preview and sharing.",
                             style = MaterialTheme.typography.bodySmall,
                             color = c.textSecondary,
                             textAlign = TextAlign.Center,
@@ -172,7 +173,11 @@ fun ExportsScreen(
         } else {
             items(state.history, key = { it.id }) { entry ->
                 val existingSet = state.verifiedExistingFiles[entry.id]
-                val zipFile = entry.files.firstOrNull { it.fileName.endsWith(".zip") } ?: entry.files.firstOrNull()
+                val previewTarget = entry.files.firstOrNull { it.fileName.endsWith(".zip", ignoreCase = true) }
+                    ?: entry.files.firstOrNull { it.fileName.endsWith(".mp4", ignoreCase = true) }
+                val zipFile = previewTarget ?: entry.files.firstOrNull()
+                val canPreview = previewTarget != null &&
+                    (existingSet == null || previewTarget.fileName in existingSet)
                 val formattedDate = remember(entry.createdAtEpochMs) {
                     SimpleDateFormat("MMM d, yyyy • HH:mm", Locale.getDefault())
                         .format(Date(entry.createdAtEpochMs))
@@ -228,9 +233,30 @@ fun ExportsScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (previewTarget != null) {
+                            FilledTonalButton(
+                                onClick = { onPreviewFile(previewTarget) },
+                                enabled = canPreview,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = c.tealContainer,
+                                    contentColor = c.teal,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_preview),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Preview", maxLines = 1)
+                            }
+                        }
+
                         FilledTonalButton(
                             onClick = { zipFile?.let { ShareHelper.shareFile(context, it) } },
                             enabled = zipFile != null,
@@ -239,24 +265,24 @@ fun ExportsScreen(
                                 containerColor = c.primaryContainer,
                                 contentColor = c.primary,
                             ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         ) {
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_share),
                                 contentDescription = null,
                                 modifier = Modifier.size(15.dp),
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (entry.hasHlsZip) "Share ZIP" else "Share", maxLines = 1)
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(if (entry.hasHlsZip) "Share" else "Share", maxLines = 1)
                         }
 
                         OutlinedButton(
                             onClick = { inspectedEntry = entry },
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, c.cardBorder),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         ) {
-                            Text("View Files", color = c.textPrimary, maxLines = 1)
+                            Text("Files", color = c.textPrimary, maxLines = 1)
                         }
 
                         Spacer(modifier = Modifier.weight(1f))
@@ -324,6 +350,20 @@ fun ExportsScreen(
                                 text = StorageUtils.formatBytes(file.sizeBytes) + if (!exists) " • Missing" else "",
                                 style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
                                 color = if (exists) c.textSecondary else c.warning,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                inspectedEntry = null
+                                onPreviewFile(file)
+                            },
+                            enabled = exists,
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_preview),
+                                contentDescription = "Preview ${file.fileName}",
+                                tint = if (exists) c.teal else c.textMuted,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                         IconButton(

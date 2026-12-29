@@ -169,6 +169,9 @@ enum class VideoQuality(
     val isHighResolution: Boolean
         get() = this == UHD_4K || this == QHD_1440
 
+    val isHdPlus: Boolean
+        get() = rank >= HD_720.rank
+
     fun displayChipLabel(probe: VideoProbeResult?): String =
         if (this == SD_240 && probe != null) "Original" else label
 
@@ -249,6 +252,11 @@ enum class PipelineStage(val title: String) {
     ENCODING_MP4("Creating MP4 videos"),
     SLICING_HLS("Preparing streaming segments"),
     PACKAGING_EXPORTING("Creating ZIP & saving files"),
+}
+
+enum class JobKind {
+    CONVERT,
+    MERGE,
 }
 
 data class VideoProbeResult(
@@ -337,6 +345,7 @@ data class ConversionRequest(
     val audioMode: HlsAudioMode = HlsAudioMode.MUXED,
     val zeroPadSegments: Boolean = true,
     val forceAlignedKeyframesOnSource: Boolean = false,
+    val consumesHdUnlockCredit: Boolean = false,
 ) : Serializable {
     /**
      * Union of standalone MP4 exports and HLS renditions, ordered highest -> lowest
@@ -362,6 +371,34 @@ data class ConversionRequest(
     val useDemuxedAudio: Boolean
         get() = exportHlsZip && audioMode == HlsAudioMode.DEMUXED && probe.hasAudio
 }
+
+data class MergeClipInput(
+    val id: String,
+    val filePath: String,
+    val displayName: String,
+    val probe: VideoProbeResult,
+) : Serializable
+
+data class MergeCompatibility(
+    val canStreamCopy: Boolean,
+    val reason: String,
+    val targetWidth: Int,
+    val targetHeight: Int,
+    val targetFps: Int,
+    val includeAudio: Boolean,
+    val totalDurationMs: Long,
+    val totalInputBytes: Long,
+) : Serializable
+
+data class MergeRequest(
+    val jobId: String,
+    val outputId: String,
+    val clips: List<MergeClipInput>,
+    val compatibility: MergeCompatibility,
+    val encodePreset: EncodePreset,
+    val encoderEngine: EncoderEngine,
+    val sendToStudioAfterMerge: Boolean,
+) : Serializable
 
 data class ExportedFileInfo(
     val fileName: String,
@@ -393,6 +430,7 @@ enum class JobStatus {
 }
 
 data class LiveJobSnapshot(
+    val jobKind: JobKind = JobKind.CONVERT,
     val status: JobStatus = JobStatus.IDLE,
     val jobId: String? = null,
     val outputId: String? = null,
@@ -410,4 +448,7 @@ data class LiveJobSnapshot(
     val exportedFiles: List<ExportedFileInfo> = emptyList(),
     val logLines: List<String> = emptyList(),
     val elapsedMs: Long = 0L,
+    val mergedStagedPath: String? = null,
+    val mergedDisplayName: String? = null,
+    val mergedJobId: String? = null,
 )

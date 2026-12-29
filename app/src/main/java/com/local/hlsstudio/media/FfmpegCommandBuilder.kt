@@ -262,4 +262,210 @@ object FfmpegCommandBuilder {
             playlistPath,
         )
     }
+
+    /**
+     * Checks whether all selected clips can be joined with instant `-f concat -c copy`
+     * or require safe normalized re-encoding (mixed resolution, rotation, FPS, codec, or audio).
+     */
+    fun analyzeMergeCompatibility(clips: List<com.local.hlsstudio.data.model.MergeClipInput>): com.local.hlsstudio.data.model.MergeCompatibility {
+        if (clips.isEmpty()) {
+            return com.local.hlsstudio.data.model.MergeCompatibility(
+                canStreamCopy = false,
+                reason = "Add at least 2 videos to merge.",
+                targetWidth = 1280,
+                targetHeight = 720,
+                targetFps = 30,
+                includeAudio = true,
+                totalDurationMs = 0L,
+                totalInputBytes = 0L,
+            )
+        }
+        val first = clips.first().probe
+        val totalDuration = clips.sumOf { it.probe.durationMs.coerceAtLeast(0L) }
+        val totalBytes = clips.sumOf { it.probe.fileSizeBytes.coerceAtLeast(0L) }
+        val anyAudio = clips.any { it.probe.hasAudio }
+
+        val maxW = clips.maxOf { it.probe.displayWidth }.let { if (it % 2 == 0) it else it + 1 }.coerceAtMost(3840)
+        val maxH = clips.maxOf { it.probe.displayHeight }.let { if (it % 2 == 0) it else it + 1 }.coerceAtMost(2160)
+        // If portrait overall (tallest clip exceeds widest), ensure aspect matches largest clip
+        val largestClip = clips.maxBy { it.probe.displayWidth.toLong() * it.probe.displayHeight.toLong() }.probe
+        val targetW = (if (largestClip.isPortrait) minOf(largestClip.displayWidth, 2160) else maxW)
+            .let { if (it % 2 == 0) it else it - 1 }.coerceAtLeast(2)
+        val targetH = (if (largestClip.isPortrait) minOf(largestClip.displayHeight, 3840) else maxH)
+            .let { if (it % 2 == 0) it else it - 1 }.coerceAtLeast(2)
+
+        val targetFps = clips
+            .map { it.probe.frameRate.takeIf { f -> f.isFinite() && f > 0.0 } ?: 30.0 }
+            .maxOrNull()?.roundToInt()?.coerceIn(15, 60) ?: 30
+
+        val reason = when {
+            clips.size < 2 -> "Add one more video to merge"
+            clips.any { it.probe.displayWidth != first.displayWidth || it.probe.displayHeight != first.displayHeight } ->
+                "Different resolutions — auto-matched to ${targetW}×${targetH}"
+            clips.any { it.probe.rotationDegrees != first.rotationDegrees } ->
+                "Different orientations — auto-matched safely"
+            clips.any { !it.probe.videoCodec.equals(first.videoCodec, ignoreCase = true) || !it.probe.pixelFormat.equals(first.pixelFormat, ignoreCase = true) } ->
+                "Different video formats — auto-matched safely"
+            clips.any { it.probe.hasAudio != first.hasAudio } ->
+                "Mixed audio tracks — silent clips padded smoothly"
+            anyAudio && clips.any {
+                !it.probe.audioCodec.equals(first.audioCodec, ignoreCase = true) ||
+                    it.probe.audioSampleRate != first.audioSampleRate ||
+                    it.probe.audioChannels != first.audioChannels
+            } -> "Different audio formats — auto-matched safely"
+            clips.any { kotlin.math.abs(it.probe.frameRate - first.frameRate) > 1.0 } ->
+                "Different frame rates — auto-matched to ${targetFps} fps"
+            else -> null
+        }
+
+        return com.local.hlsstudio.data.model.MergeCompatibility(
+            canStreamCopy = clips.size >= 2 && reason == null,
+            reason = reason ?: "All clips match — instant Fast Join (no re-encode)",
+            targetWidth = if (reason == null) first.displayWidth else targetW,
+            targetHeight = if (reason == null) first.displayHeight else targetH,
+            targetFps = targetFps,
+            includeAudio = anyAudio,
+            totalDurationMs = totalDuration,
+            totalInputBytes = totalBytes,
+        )
+    }
+
+    /**
+     * Escapes file paths cleanly for FFmpeg concat demuxer scripts (`'` -> `'\''`).
+     */
+    fun buildConcatListContent(filePaths: List<String>): String =
+        filePaths.joinToString("\n") { path ->
+            val escaped = path.replace("'", "'\\''")
+            "file '$escaped'"
+        } + "\n"
+
+    fun buildMergeFastCopyCommand(
+        concatListPath: String,
+        outputPath: String,
+    ): List<String> = listOf(
+        "-y",
+        "-nostdin",
+        "-hide_banner",
+        "-f", "concat",
+        "-safe", "0",
+        "-i", concatListPath,
+        "-c", "copy",
+        "-movflags", "+faststart",
+        outputPath,
+    )
+
+    fun buildMergeReencodeCommand(
+        clips: List<com.local.hlsstudio.data.model.MergeClipInput>,
+        compatibility: com.local.hlsstudio.data.model.MergeCompatibility,
+        outputPath: String,
+        encodePreset: EncodePreset,
+        useHardwareEncoder: Boolean = false,
+    ): List<String> {
+        val args = mutableListOf("-y", "-nostdin", "-hide_banner")
+        clips.forEach { clip ->
+            args.addAll(listOf("-i", clip.filePath))
+        }
+
+        val targetW = compatibility.targetWidth.let { if (it % 2 == 0) it else it - 1 }.coerceAtLeast(2)
+        val targetH = compatibility.targetHeight.let { if (it % 2 == 0) it else it - 1 }.coerceAtLeast(2)
+        val targetFps = compatibility.targetFps.coerceIn(15, 60)
+        val targetTier = VideoProbeResult.classifyTier(targetW, targetH)
+        val gop = computeGopFrames(targetFps.toDouble()).toString()
+
+        val filterParts = mutableListOf<String>()
+        val concatInputs = StringBuilder()
+
+        clips.forEachIndexed { i, clip ->
+            filterParts.add(
+                "[$i:v:0]scale=$targetW:$targetH:force_original_aspect_ratio=decrease," +
+                    "pad=$targetW:$targetH:(ow-iw)/2:(oh-ih)/2:black," +
+                    "setsar=1,fps=$targetFps,format=yuv420p[v$i]",
+            )
+            if (compatibility.includeAudio) {
+                if (clip.probe.hasAudio) {
+                    filterParts.add(
+                        "[$i:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[a$i]",
+                    )
+                } else {
+                    val durSec = String.format(java.util.Locale.US, "%.3f", clip.probe.durationSeconds)
+                    filterParts.add(
+                        "anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=$durSec[a$i]",
+                    )
+                }
+                concatInputs.append("[v$i][a$i]")
+            } else {
+                concatInputs.append("[v$i]")
+            }
+        }
+
+        val audioFlag = if (compatibility.includeAudio) "1" else "0"
+        val concatOut = if (compatibility.includeAudio) "[vout][aout]" else "[vout]"
+        filterParts.add("${concatInputs}concat=n=${clips.size}:v=1:a=$audioFlag$concatOut")
+
+        args.addAll(
+            listOf(
+                "-filter_complex", filterParts.joinToString(";"),
+                "-map", "[vout]",
+            ),
+        )
+        if (compatibility.includeAudio) {
+            args.addAll(listOf("-map", "[aout]"))
+        }
+
+        if (useHardwareEncoder) {
+            args.addAll(
+                listOf(
+                    "-c:v", "h264_mediacodec",
+                    "-b:v", "${targetTier.hwTargetBitrateKbps}k",
+                    "-maxrate", "${targetTier.maxRateKbps}k",
+                    "-bufsize", "${targetTier.bufSizeKbps}k",
+                    "-pix_fmt", "yuv420p",
+                    "-g", gop,
+                ),
+            )
+        } else {
+            args.addAll(
+                listOf(
+                    "-c:v", "libx264",
+                    "-preset", encodePreset.ffmpegName,
+                    "-crf", targetTier.crf.toString(),
+                    "-maxrate", "${targetTier.maxRateKbps}k",
+                    "-bufsize", "${targetTier.bufSizeKbps}k",
+                    "-level:v", targetTier.h264LevelStringForFps(targetFps.toDouble()),
+                    "-pix_fmt", "yuv420p",
+                    "-g", gop,
+                    "-keyint_min", gop,
+                    "-sc_threshold", "0",
+                ),
+            )
+            when (targetTier) {
+                VideoQuality.UHD_4K, VideoQuality.QHD_1440 -> {
+                    args.addAll(listOf("-threads", "2", "-x264-params", "rc-lookahead=10:ref=2"))
+                }
+                else -> args.addAll(listOf("-threads", "4"))
+            }
+        }
+
+        if (compatibility.includeAudio) {
+            args.addAll(
+                listOf(
+                    "-c:a", "aac",
+                    "-ac", "2",
+                    "-ar", "48000",
+                    "-b:a", "${targetTier.audioBitrateKbps}k",
+                ),
+            )
+        } else {
+            args.add("-an")
+        }
+
+        args.addAll(
+            listOf(
+                "-max_muxing_queue_size", "1024",
+                "-movflags", "+faststart",
+                outputPath,
+            ),
+        )
+        return args
+    }
 }

@@ -60,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -70,6 +71,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import com.local.hlsstudio.BuildConfig
 import com.local.hlsstudio.R
 import com.local.hlsstudio.data.model.EncodePreset
@@ -685,6 +693,10 @@ fun AboutBottomSheet(
                     license = "GPL-2.0+ • Software H.264 video encoder bundled inside ffmpeg-kit-min-gpl",
                 )
                 LicenseItem(
+                    name = "AndroidX Media3 ExoPlayer (HLS & UI 1.11.2)",
+                    license = "Apache License 2.0 • Built-in offline HLS & MP4 preview player",
+                )
+                LicenseItem(
                     name = "AndroidX Jetpack Compose, Material 3, DataStore, Lifecycle & Core",
                     license = "Apache License 2.0",
                 )
@@ -762,6 +774,176 @@ private fun LicenseItem(name: String, license: String) {
             color = c.textSecondary,
         )
     }
+}
+
+@Composable
+fun GradientPrimaryButton(
+    text: String,
+    iconRes: Int,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tealVariant: Boolean = false,
+) {
+    val c = StudioTheme.colors
+    val gradient = if (tealVariant) {
+        Brush.horizontalGradient(listOf(c.teal, Color(0xFF0EA5E9)))
+    } else {
+        Brush.horizontalGradient(listOf(c.primary, c.primaryAccent))
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .then(
+                if (enabled) {
+                    Modifier.background(gradient)
+                } else {
+                    Modifier.background(c.elevated)
+                },
+            )
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        ) {
+            Icon(
+                painter = painterResource(id = iconRes),
+                contentDescription = null,
+                tint = if (enabled) Color.White else c.textMuted,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = text,
+                color = if (enabled) Color.White else c.textMuted,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+fun RewardedUnlockDialog(
+    isLiveAdSdkConnected: Boolean,
+    statusLabel: String,
+    onRewardEarned: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = StudioTheme.colors
+    var simulatingAd by remember { mutableStateOf(false) }
+    var adProgress by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(simulatingAd) {
+        if (!simulatingAd) return@LaunchedEffect
+        val totalMs = 2400L
+        val stepMs = 40L
+        var elapsed = 0L
+        while (elapsed < totalMs) {
+            delay(stepMs)
+            elapsed += stepMs
+            adProgress = (elapsed.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+        }
+        simulatingAd = false
+        onRewardEarned()
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!simulatingAd) onDismiss() },
+        containerColor = c.card,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(c.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_lock_open),
+                        contentDescription = null,
+                        tint = c.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Text("Unlock HD+ Quality", color = c.textPrimary)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Watch 1 short rewarded ad to unlock 720p HD, 1080p Full HD, 2K, and 4K for your next conversion. (360p & 480p are always free.)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.textSecondary,
+                )
+                if (!isLiveAdSdkConnected) {
+                    Surface(
+                        color = c.warningContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, c.warning.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.warning,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        )
+                    }
+                }
+                if (simulatingAd) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LinearProgressIndicator(
+                            progress = { adProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            color = c.teal,
+                            trackColor = c.elevated,
+                        )
+                        Text(
+                            text = "Playing reward preview... ${(adProgress * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall.merge(TabularNumberStyle),
+                            color = c.teal,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { simulatingAd = true },
+                enabled = !simulatingAd,
+                colors = ButtonDefaults.buttonColors(containerColor = c.primary, contentColor = c.onPrimary),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text(if (isLiveAdSdkConnected) "Watch Short Ad" else "Unlock HD+ (Preview)")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                enabled = !simulatingAd,
+                border = BorderStroke(1.dp, c.cardBorder),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text("Use Free Tiers", color = c.textPrimary)
+            }
+        },
+    )
 }
 
 @Composable
